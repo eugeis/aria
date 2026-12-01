@@ -311,6 +311,14 @@ const INGRESS_NEW: &str = r#"        paths:
                 name: {{ include "aria.fullname" $root }}
                 port:
                   number: 8090
+          # The Google Assistant (Dialogflow action) fulfillment webhook.
+          - path: /google
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "aria.fullname" $root }}
+                port:
+                  number: 8090
           # Everything else — the SPA at /, /api, /mcp, /openapi.json,
           # /readyz — is the brain.
           - path: /

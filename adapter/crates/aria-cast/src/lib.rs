@@ -49,8 +49,10 @@ pub struct CastTarget {
 pub async fn discover(timeout: Duration) -> Result<Vec<CastTarget>, CastError> {
     let daemon =
         mdns_sd::ServiceDaemon::new().map_err(|e| CastError::Protocol(format!("mdns init: {e}")))?;
+    // mdns-sd wants the fully-qualified service type (…._tcp.local.).
+    let fq = format!("{SERVICE}.local.");
     let events = daemon
-        .browse(SERVICE)
+        .browse(&fq)
         .map_err(|e| CastError::Protocol(format!("mdns browse: {e}")))?;
     let mut out: Vec<CastTarget> = Vec::new();
     let deadline = tokio::time::Instant::now() + timeout;
