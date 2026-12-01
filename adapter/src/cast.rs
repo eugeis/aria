@@ -83,7 +83,7 @@ async fn handle_cast(
     }
 }
 
-async fn cast_track(
+pub(crate) async fn cast_track(
     state: &AppState,
     track_id: u64,
     device: Option<&str>,
@@ -134,4 +134,45 @@ async fn cast_track(
     )
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Cast an internet-radio stream directly to the speaker (no library token).
+pub(crate) async fn cast_radio(state: &AppState, url: &str, name: &str) -> Result<String, String> {
+    if !state.cfg.cast.enabled {
+        return Err("cast is disabled in config".to_string());
+    }
+    let pin = state.cfg.cast.device.clone();
+    let target = aria_cast::resolve(pin.as_deref(), DISCOVER_TIMEOUT)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut session = aria_cast::CastSession::connect(target.addr)
+        .await
+        .map_err(|e| e.to_string())?;
+    session
+        .play_stream(url, "audio/mpeg", name, name)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(target.friendly)
+}
+
+/// Send a transport command (pause/resume/stop) to the current speaker.
+pub(crate) async fn cast_command(state: &AppState, cmd: &str) -> Result<String, String> {
+    if !state.cfg.cast.enabled {
+        return Err("cast is disabled in config".to_string());
+    }
+    let pin = state.cfg.cast.device.clone();
+    let target = aria_cast::resolve(pin.as_deref(), DISCOVER_TIMEOUT)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut session = aria_cast::CastSession::connect(target.addr)
+        .await
+        .map_err(|e| e.to_string())?;
+    let r = match cmd {
+        "pause" => session.pause().await,
+        "resume" | "play" => session.resume().await,
+        "stop" => session.stop().await,
+        other => return Err(format!("unknown cast command: {other}")),
+    };
+    r.map_err(|e| e.to_string())?;
+    Ok(target.friendly)
 }

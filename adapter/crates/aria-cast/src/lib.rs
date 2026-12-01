@@ -177,6 +177,47 @@ impl CastSession {
         self.media_load(url, content_type, title, artist, album).await
     }
 
+    /// Start a live/ongoing stream (e.g. internet radio) with generic metadata.
+    pub async fn play_stream(
+        &mut self,
+        url: &str,
+        content_type: &str,
+        title: &str,
+        subtitle: &str,
+    ) -> Result<(), CastError> {
+        self.launch().await?;
+        let id = self.next_id();
+        self.send(media_stream_msg(id, url, content_type, title, subtitle)).await?;
+        self.await_response(id, Duration::from_secs(8)).await
+    }
+
+    /// A `media.*` transport command (Pause / Play / Stop) with no payload.
+    async fn media_cmd(&mut self, name: &str) -> Result<(), CastError> {
+        let id = self.next_id();
+        self.send(json!({
+            "requestId": id,
+            "type": name,
+            "namespace": "media",
+            "destination": "receiver",
+            "source": "aria",
+            "parameters": {}
+        }))
+        .await?;
+        self.await_response(id, Duration::from_secs(6)).await
+    }
+
+    pub async fn pause(&mut self) -> Result<(), CastError> {
+        self.media_cmd("media.Pause").await
+    }
+
+    pub async fn resume(&mut self) -> Result<(), CastError> {
+        self.media_cmd("media.Play").await
+    }
+
+    pub async fn stop(&mut self) -> Result<(), CastError> {
+        self.media_cmd("media.Stop").await
+    }
+
     async fn launch(&mut self) -> Result<(), CastError> {
         let id = self.next_id();
         self.send(launch_msg(id)).await?;
@@ -293,6 +334,26 @@ pub fn media_load_msg(
                     "artists": [{ "name": artist }],
                     "albumName": album
                 }
+            },
+            "autoplay": true
+        }
+    })
+}
+
+/// The Cast v2 `media.LoadMediaById` for a live/ongoing stream (radio).
+pub fn media_stream_msg(id: u64, url: &str, content_type: &str, title: &str, subtitle: &str) -> Value {
+    json!({
+        "requestId": id,
+        "type": "media.LoadMediaById",
+        "namespace": "media",
+        "destination": "receiver",
+        "source": "aria",
+        "parameters": {
+            "media": {
+                "contentId": url,
+                "streamType": "STREAM",
+                "contentType": content_type,
+                "metadata": { "metadataType": 0, "title": title, "subtitle": subtitle }
             },
             "autoplay": true
         }

@@ -15,6 +15,7 @@ path = "src/main.rs"
 aria-alexa = { path = "crates/aria-alexa" }
 aria-audio = { path = "crates/aria-audio" }
 aria-cast = { path = "crates/aria-cast" }
+aria-google = { path = "crates/aria-google" }
 
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "fs", "signal", "process"] }
 axum = { version = "0.8", features = ["http1", "json", "tokio", "macros"] }
@@ -59,6 +60,7 @@ members = [
     "crates/aria-alexa",
     "crates/aria-audio",
     "crates/aria-cast",
+    "crates/aria-google",
 ]
 
 [workspace.package]

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use aria_alexa::{Envelope, IntentKind, Response, ResponseBuilder, audio_item};
 use aria_audio::{CollectionKind, Library, Repeat, StreamSource, search, slugify};
+use aria_google::{GoogleIntent, GoogleResponse};
 
 use crate::agent::{AgentError, ResolveOutcome};
 use crate::state::AppState;
@@ -112,6 +113,151 @@ pub async fn handle_alexa(state: &Arc<AppState>, env: Envelope) -> Response {
             .end_session()
             .build(),
     }
+}
+
+// ── Google (Dialogflow action) ─────────────────────────────────────────────
+
+/// Entry point for every request from Google (the Dialogflow action webhook).
+/// The same brain actions as `handle_alexa`, but audio leaves via Cast (a
+/// Google Home speaker has no Alexa AudioPlayer) and the reply is Dialogflow
+/// speech.
+pub async fn handle_google(state: &Arc<AppState>, intent: GoogleIntent, device: &str) -> GoogleResponse {
+    match intent {
+        GoogleIntent::Launch => GoogleResponse::new(
+            "Aria ist bereit. Sag etwa: spiel Musik, oder frage mich etwas.",
+        )
+        .expect_response(true),
+        GoogleIntent::Help => GoogleResponse::new(
+            "Du kannst sagen: spiel einen Song, ein Album, einen Künstler oder ein Genre. \
+             Pausiere, stoppe, oder frage mich etwas — ich antworte.",
+        )
+        .expect_response(true),
+        GoogleIntent::PlayMusic { query } => handle_google_play(state, device, query).await,
+        GoogleIntent::Play => GoogleResponse::new("Weiter gespielt.").expect_response(true),
+        GoogleIntent::Pause => cast_ok("Pausiert.", crate::cast::cast_command(state, "pause").await),
+        GoogleIntent::Stop => cast_ok("Gestoppt.", crate::cast::cast_command(state, "stop").await),
+        GoogleIntent::Resume => GoogleResponse::new("Weiter gespielt.").expect_response(true),
+        GoogleIntent::Next | GoogleIntent::Previous | GoogleIntent::ToggleShuffle | GoogleIntent::Repeat => {
+            GoogleResponse::new("Das geht per Google Home noch nicht — sag „spiel …“.").expect_response(true)
+        }
+        GoogleIntent::Ask { utterance } => handle_google_ask(state, device, &utterance).await,
+        GoogleIntent::Fallback => GoogleResponse::new(
+            "Das habe ich nicht verstanden. Sag spiel etwas, oder stell mir eine Frage.",
+        )
+        .expect_response(true),
+    }
+}
+
+async fn handle_google_play(state: &Arc<AppState>, device: &str, query: Option<String>) -> GoogleResponse {
+    let q = match query {
+        Some(q) if !q.trim().is_empty() => q.trim().to_string(),
+        _ => return GoogleResponse::new("Was soll ich abspielen?").expect_response(true),
+    };
+    match resolve_play_target(state, device, &q).await {
+        Some(PlayTarget::Track(id)) => {
+            let title = { state.library.read().unwrap().get(id).map(|t| t.title.clone()) }.unwrap_or_default();
+            match crate::cast::cast_track(state, id, None).await {
+                Ok(_) => GoogleResponse::new(format!("Spielt: {title}.")),
+                Err(e) => GoogleResponse::new(format!("Leider klappt das Casting nicht: {e}")),
+            }
+        }
+        Some(PlayTarget::Radio { name, url }) => {
+            match crate::cast::cast_radio(state, &url, &name).await {
+                Ok(_) => GoogleResponse::new(format!("Spielt Radio: {name}.")),
+                Err(e) => GoogleResponse::new(format!("Leider klappt das Casting nicht: {e}")),
+            }
+        }
+        None => GoogleResponse::new("Das habe ich in deiner Bibliothek nicht gefunden."),
+    }
+}
+
+async fn handle_google_ask(state: &Arc<AppState>, device: &str, utterance: &str) -> GoogleResponse {
+    let timeout = state.cfg.turn_timeout();
+    match state.agent.ask(device, utterance, timeout).await {
+        Ok(outcome) => GoogleResponse::new(
+            outcome
+                .text
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| "Ich habe eine leere Antwort bekommen.".to_string()),
+        )
+        .expect_response(true),
+        Err(AgentError::Connect(_)) => GoogleResponse::new("Ich erreiche meinen Dienst gerade nicht."),
+        Err(_) => GoogleResponse::new("Da gab es einen Fehler. Versuch es kurz noch einmal."),
+    }
+}
+
+fn cast_ok(ok: &str, r: Result<String, String>) -> GoogleResponse {
+    match r {
+        Ok(_) => GoogleResponse::new(ok),
+        Err(e) => GoogleResponse::new(format!("Das hat nicht geklappt: {e}")),
+    }
+}
+
+/// What a Google "play" resolves to before it's cast to the speaker.
+pub(crate) enum PlayTarget {
+    Track(u64),
+    Radio { name: String, url: String },
+}
+
+/// Resolve a play query to its first target (mirrors handle_play_music's
+/// resolution) — for the Cast path, which plays the result on the speaker.
+pub(crate) async fn resolve_play_target(state: &AppState, device: &str, query: &str) -> Option<PlayTarget> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    if let Some((name, url)) = match_radio(&state.cfg.radio, &q) {
+        return Some(PlayTarget::Radio { name, url });
+    }
+    if let Some(t) = match deterministic_play(state, device, &q) {
+        DeterministicPlay::Queue(ids) => ids.first().copied().map(PlayTarget::Track),
+        DeterministicPlay::Track(id) => Some(PlayTarget::Track(id)),
+        DeterministicPlay::Miss => None,
+    } {
+        return Some(t);
+    }
+    let Ok(outcome) = state.agent.resolve_play(&q, state.cfg.turn_timeout()).await else {
+        return None;
+    };
+    if outcome.is_none() {
+        return None;
+    }
+    slug_to_target(state, &outcome.slug)
+}
+
+fn slug_to_target(state: &AppState, slug: &str) -> Option<PlayTarget> {
+    let slug = slug.trim();
+    let lib = state.library.read().unwrap();
+    if let Some(id) = slug.strip_prefix("trk:").and_then(|n| n.parse::<u64>().ok()) {
+        return lib.get(id).map(|_| PlayTarget::Track(id));
+    }
+    if let Some(id) = slug.strip_prefix("serm:").and_then(|n| n.parse::<u64>().ok()) {
+        return lib.get(id).map(|_| PlayTarget::Track(id));
+    }
+    if let Some(name) = slug.strip_prefix("alb:") {
+        return find_album_by_slug(&lib, name)
+            .and_then(|ids| ids.first().copied())
+            .map(PlayTarget::Track);
+    }
+    if let Some(name) = slug.strip_prefix("art:") {
+        return find_artist_by_slug(&lib, name)
+            .and_then(|ids| ids.first().copied())
+            .map(PlayTarget::Track);
+    }
+    if let Some(name) = slug.strip_prefix("abk:") {
+        let book = name
+            .split_once(":ch:")
+            .map(|(n, _)| n.to_string())
+            .unwrap_or_else(|| name.to_string());
+        return find_book_by_slug(&lib, &book)
+            .and_then(|b| lib.chapters_of_book(&b).first().copied())
+            .map(PlayTarget::Track);
+    }
+    if let Some(name) = slug.strip_prefix("rad:") {
+        drop(lib);
+        return find_radio_by_slug(state, name).map(|(n, u)| PlayTarget::Radio { name: n, url: u });
+    }
+    None
 }
 
 // ── Brain turns ────────────────────────────────────────────────────────────

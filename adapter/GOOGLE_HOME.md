@@ -1,0 +1,103 @@
+# Google Home (2026) integration — setup
+
+Aria now works with a Google Home speaker alongside Alexa, in two parts:
+
+1. **Play-on-speaker (Cast)** — Aria streams its music to the speaker over your
+   LAN. No Google account needed. *Enable in config.*
+2. **Voice control (Dialogflow action)** — "Hey Google, …" drives Aria the way
+   "Alexa, …" does. *Needs a Google Cloud project (you create it once).*
+
+The code is all deployed; this doc is the one-time setup.
+
+---
+
+## 1. Play-on-speaker (Cast) — local, no Google account
+
+Aria discovers `_google-cast` devices on the LAN (or uses a pinned one), opens
+the device's WebSocket, and sends `launch` + `media.LoadMediaById` pointing at
+one of its own `/stream/{token}` URLs.
+
+Enable it on the adapter (env in the pod, or `[cast]` in `config.toml`):
+
+```
+ARIA_CAST_ENABLED=1
+ARIA_CAST_URL=http://<LI7_LAN_IP>      # what the SPEAKER fetches (LAN route to Traefik)
+# optional — pin the speaker instead of auto-discover:
+ARIA_CAST_DEVICE="Google Home in the kitchen"   # or "192.168.1.20:8009"
+```
+
+`ARIA_CAST_URL` must be reachable **from the speaker**: your li7 LAN address
+(Traefik routes `/stream` → the adapter) or the public `https://aria.eisler-systems.de`.
+It does *not* have to be `server.public_base_url`.
+
+Endpoints (browser `/dl` login required):
+- `GET /dl/cast/devices` — list the speakers on the LAN (names + addresses).
+- `POST /dl/cast` `{ "track_id": 123, "device": "…?" }` — play a library track.
+
+Test: put the speaker on the same network, hit `/dl/cast/devices` (you should
+see it), then cast a track.
+
+---
+
+## 2. Voice control (Dialogflow conversational action) — one-time
+
+### 2a. Google Cloud project
+1. https://console.cloud.google.com → new project (e.g. `aria-action`).
+2. **APIs & Services → Library**: enable **Dialogflow API** (and Dialogflow
+   Fulfillment if prompted).
+
+### 2b. The agent (Dialogflow ES)
+1. https://console.dialogflow.com → your project → **Create Agent** → type
+   **Dialogflow ES** → locale **German** (or English).
+2. **Fulfillment** tab → check **Webhook** → set
+   `https://aria.eisler-systems.de/google` → (leave "Webhook for streaming"
+   off).
+3. **Intents**: the adapter matches by intent name *or* by transcript fallback,
+   so a minimal setup works. For the most reliable playback controls, add these
+   intents (each just routes to the webhook):
+
+   | Intent name | Training phrases (DE) | Slots |
+   |---|---|---|
+   | `PlayMusicIntent` | „spiel $query$“, „spiele $query$“, „play $query$“ | `query` (free text) |
+   | `AskIntent` | „frage $utterance$“, „$utterance$“ | `utterance` (free text) |
+   | `PlayIntent` | „spiel weiter“, „resumiere“ | — |
+   | `PauseIntent` | „pause“, „pausiere“ | — |
+   | `StopIntent` | „stopp“, „stop“, „beende“ | — |
+   | `NextIntent` | „weiter“, „nächster titel“ | — |
+   | `PreviousIntent` | „zurück“, „vorheriger titel“ | — |
+   | `HelpIntent` | „hilfe“, „was kannst du“ | — |
+
+   Plus the built-in **Default Fallback Intent** (routes to the webhook). The
+   opening invocation is automatic: **"Hey Google, talk to Aria"** /
+   **"Hey Google, frage Aria"** once the action is published.
+
+### 2c. OAuth (so the webhook can verify the request)
+1. **APIs & Services → OAuth consent screen**: configure (External, your email).
+2. **Credentials → Create OAuth client ID → Web application**: add
+   `https://console.dialogflow.com` to authorized origins.
+3. In the action, **set up OAuth**: authorized scopes **View your email address**
+   (or "basic profile"); paste the **Client ID** into the action's OAuth field.
+4. Copy that **Client ID** and set it on the adapter:
+   ```
+   ARIA_GOOGLE_CLIENT_ID=1234567890-xxxxxxxx.apps.googleusercontent.com
+   ```
+   The webhook rejects any token whose `aud` ≠ this client id (verified against
+   Google's `tokeninfo`). Until it's set, `POST /google` answers **503**
+   (not configured) — the endpoint is never open.
+
+### 2d. Publish
+Dialogflow console → **Publish** the agent. Then on the speaker:
+> **"Hey Google, frage Aria, spiel Queen"** → Aria resolves it in your
+> library and **casts it to the speaker**.
+> **"Hey Google, frage Aria, was sagt Psalm 23"** → Aria answers by voice.
+
+---
+
+## Notes / limits (v1)
+- Voice: play (track/album/artist/genre/radio), pause, stop, resume, ask,
+  help work. next/previous/shuffle/repeat reply "not yet via Google Home"
+  (they need the speaker's queue state).
+- Play resolves against **your library** (the same engine the Alexa skill
+  uses), then Casts. It does not search YouTube for voice (that's the web UI).
+- One speaker at a time (the pinned/first-discovered device). Multi-speaker
+  targeting is a follow-up.

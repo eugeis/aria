@@ -327,6 +327,11 @@ fn apply_env(mut cfg: Config) -> Config {
             cfg.server.mcp_token = Some(t);
         }
     }
+    if let Ok(e) = std::env::var("ARIA_CAST_ENABLED") {
+        if let Ok(b) = e.parse::<bool>() {
+            cfg.cast.enabled = b;
+        }
+    }
     if let Ok(d) = std::env::var("ARIA_CAST_DEVICE") {
         if !d.is_empty() {
             cfg.cast.device = Some(d);

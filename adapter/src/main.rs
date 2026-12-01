@@ -22,6 +22,7 @@ mod agent;
 mod cast;
 mod config;
 mod enrich;
+mod google;
 mod mcp_dl;
 mod music;
 mod reorg;
@@ -253,6 +254,7 @@ async fn run_serve(cfg: config::Config) -> anyhow::Result<()> {
         .route("/health", get(stream::handle_health))
         .merge(web::routes())
         .merge(cast::routes())
+        .merge(google::routes())
         .merge(music::routes())
         .merge(reorg::routes())
         .merge(sources::routes())
