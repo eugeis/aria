@@ -91,5 +91,16 @@ reindex_after_scan = true
 [radio.stations]
 "rock fm" = "https://r.example.com/rock.mp3"
 
+# Google Cast (play-on-speaker): Aria streams its /stream audio to a Google
+# Home speaker on the LAN (a speaker has no Alexa-style AudioPlayer). Devices
+# are found by mDNS, or pinned below. base_url is what the speaker fetches —
+# a LAN address it can reach; empty = use server.public_base_url.
+# Endpoints: GET /dl/cast/devices (list), POST /dl/cast {track_id, device?}.
+[cast]
+enabled = false
+# base_url = "http://192.168.1.10:8090"
+# Pin the speaker by mDNS name / friendly name, or "ip:port" to skip discovery.
+# device = "Google Home in the kitchen"
+
 [logging]
 level = "info"

@@ -14,6 +14,7 @@ pub struct Config {
     pub brain: BrainConfig,
     pub scan: ScanConfig,
     pub radio: RadioConfig,
+    pub cast: CastConfig,
     pub logging: LoggingConfig,
 }
 
@@ -125,6 +126,21 @@ pub struct RadioConfig {
     pub stations: BTreeMap<String, String>,
 }
 
+/// Google Cast (play-on-speaker) — Aria becomes a Cast sender and streams its
+/// /stream/{token} audio to a Google Home speaker on the LAN.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CastConfig {
+    /// Master switch for the Cast feature (discovery + /dl/cast + voice→cast).
+    pub enabled: bool,
+    /// Base URL the speaker pulls /stream from (LAN-reachable). Defaults to
+    /// server.public_base_url when empty.
+    pub base_url: String,
+    /// Pin a specific device (mDNS instance name, or `ip:port`). When set,
+    /// discovery is skipped and this target is used. Empty = auto-discover.
+    pub device: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LoggingConfig {
@@ -216,6 +232,13 @@ impl Config {
         self.server.public_base_url.trim_end_matches('/')
     }
 
+    /// Base URL the Cast target pulls /stream from (a LAN address), falling
+    /// back to the public base URL.
+    pub fn cast_base_url(&self) -> &str {
+        let b = self.cast.base_url.trim_end_matches('/');
+        if b.is_empty() { self.base_url() } else { b }
+    }
+
     /// The collection items, validated.
     pub fn collection_items(&self) -> Result<Vec<aria_audio::CollectionItem>, String> {
         self.collections
@@ -302,6 +325,16 @@ fn apply_env(mut cfg: Config) -> Config {
     if let Ok(t) = std::env::var("ARIA_MCP_TOKEN") {
         if !t.is_empty() {
             cfg.server.mcp_token = Some(t);
+        }
+    }
+    if let Ok(d) = std::env::var("ARIA_CAST_DEVICE") {
+        if !d.is_empty() {
+            cfg.cast.device = Some(d);
+        }
+    }
+    if let Ok(u) = std::env::var("ARIA_CAST_URL") {
+        if !u.is_empty() {
+            cfg.cast.base_url = u;
         }
     }
     cfg

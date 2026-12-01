@@ -19,6 +19,7 @@ use axum::routing::get;
 use tracing_subscriber::EnvFilter;
 
 mod agent;
+mod cast;
 mod config;
 mod enrich;
 mod mcp_dl;
@@ -251,6 +252,7 @@ async fn run_serve(cfg: config::Config) -> anyhow::Result<()> {
         .route("/skill-icons/icon-512.png", get(stream::handle_icon_512))
         .route("/health", get(stream::handle_health))
         .merge(web::routes())
+        .merge(cast::routes())
         .merge(music::routes())
         .merge(reorg::routes())
         .merge(sources::routes())

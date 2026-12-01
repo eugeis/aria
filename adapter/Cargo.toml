@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 aria-alexa = { path = "crates/aria-alexa" }
 aria-audio = { path = "crates/aria-audio" }
+aria-cast = { path = "crates/aria-cast" }
 
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "fs", "signal", "process"] }
 axum = { version = "0.8", features = ["http1", "json", "tokio", "macros"] }
@@ -57,6 +58,7 @@ resolver = "2"
 members = [
     "crates/aria-alexa",
     "crates/aria-audio",
+    "crates/aria-cast",
 ]
 
 [workspace.package]

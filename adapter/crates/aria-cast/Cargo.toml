@@ -1,0 +1,20 @@
+[package]
+name = "aria-cast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Google Cast sender: mDNS discovery of _google-cast speakers + the Cast v2 media protocol over WebSocket."
+rust-version.workspace = true
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "time", "net", "macros", "sync"] }
+# `connect` enables connect_async (dispatches ws:// to plaintext, wss:// to the
+# rustls backend); a TLS backend is required to define the stream type.
+# webpki-roots is pure-Rust (no OpenSSL), matches the brain's rustls stack.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+mdns-sd = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
