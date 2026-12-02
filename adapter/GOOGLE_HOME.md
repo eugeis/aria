@@ -37,6 +37,20 @@ Endpoints (browser `/dl` login required):
 Test: put the speaker on the same network, hit `/dl/cast/devices` (you should
 see it), then cast a track.
 
+**Networking (k3s):** the adapter runs in a pod on the overlay network
+(`10.42.x.x`), which is usually *not* L2 with your LAN — so mDNS discovery may
+not see the speaker, and the speaker must be able to fetch `ARIA_CAST_URL`.
+Two ways to make it work:
+- **Pin the speaker** (`ARIA_CAST_DEVICE=192.168.1.x:8009`) and give the
+  adapter pod **host networking** (so it's on the LAN: reaches the speaker IP
+  and `ARIA_CAST_URL`), or
+- keep it on the overlay and set `ARIA_CAST_URL` to the public
+  `https://aria.eisler-systems.de` (the speaker pulls the stream over the
+  internet) + pin the speaker by its reachable IP.
+
+If `/dl/cast/devices` returns an empty list, that's the pod not seeing LAN
+mDNS — pin the device and check the pod's network reachability to the speaker.
+
 ---
 
 ## 2. Voice control (Dialogflow conversational action) — one-time
