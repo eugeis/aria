@@ -500,7 +500,7 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .player { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
   .player-info { min-width: 0; max-width: 55vw; }
   .player-controls { order: 3; width: 100%; justify-content: center; margin-top: 4px; }
-  .player-controls button { width: 48px; height: 44px; font-size: 16px; }
+  .player-controls button { width: 56px; height: 44px; font-size: 16px; }
   .player-progress { order: 4; width: 100%; }
   #pp-time { min-width: 0; font-size: 11px; }
   #pp-close { position: absolute; top: 6px; right: 10px; }
@@ -655,6 +655,8 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .player-info { flex: 1 1 auto; min-width: 0; cursor: pointer; }
   .player-controls { order: 2; width: auto; }
   .player-controls button { width: 44px; height: 40px; font-size: 15px; }
+  /* cast doesn't fit the cramped mini bar; it lives in the full-screen player */
+  .player:not(.full) #pp-cast { display: none; }
   .player-progress {
     order: 1;
     position: absolute;
@@ -702,7 +704,9 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .player.full #player-title { font-size: 22px; font-weight: 600; white-space: normal; overflow: hidden; }
   .player.full #player-artist { font-size: 15px; margin-top: 4px; white-space: normal; }
   .player.full .player-controls { order: 5; width: 100%; justify-content: space-evenly; margin-top: 4vh; }
-  .player.full .player-controls button { width: 64px; height: 56px; font-size: 22px; }
+  .player.full .player-controls button { width: 48px; height: 48px; font-size: 20px; flex: none; }
+  /* hide the max-z FAB while the full-screen player is open */
+  #player.full ~ .ezy-fab { display: none; }
   .player.full .player-progress {
     position: static;
     order: 4;
