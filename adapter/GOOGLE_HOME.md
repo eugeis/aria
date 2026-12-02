@@ -11,6 +11,34 @@ The code is all deployed; this doc is the one-time setup.
 
 ---
 
+## Day-of checklist (start here)
+
+Cast and voice are independent. Do **A** first — it works in ~2 minutes and needs
+no Google account. Do **B** whenever, for voice control.
+
+**A. Cast — play Aria on the speaker (~2 min)**
+1. Speaker on the same LAN as li7, powered on (shows up in the Google Home app).
+2. Get its LAN IP — Google Home app → device details, or the router's client list.
+3. On li7: `deploy/li7/cast-dayof.sh <speaker-ip>`
+   (preflights the cluster, pins the speaker, enables Cast, rolls the pod, verifies).
+4. Web player: play a track → tap **📡** → pick the speaker → it plays.
+   - Picker empty → **1c** (pin + host-net, or the public stream URL).
+
+**B. Voice — "Hey Google, frage Aria, …" (one-time, ~15 min)**
+1. **2a** — GCP project + enable the Dialogflow API.
+2. **2b** — Create a Dialogflow ES agent (German) → *Import*
+   `GOOGLE_DIALOGFLOW_AGENT.json` (pre-creates every intent incl. the fallback).
+   Import hiccup? Build the intents from the table in **2b** — it's authoritative.
+3. **2b** — Fulfillment → check *Webhook* → `https://aria.eisler-systems.de/google`.
+4. **2b** — Assistant → enable the conversational action, name it **Aria**.
+5. **2c** — Create the OAuth client ID → on li7:
+   `kubectl -n aria set env deploy/aria ARIA_GOOGLE_CLIENT_ID=<client-id>` (rolls the pod).
+6. **2d** — *Publish* the agent.
+7. Test: *"Hey Google, frage Aria, spiel Queen"* → casts ·
+   *"Hey Google, frage Aria, was sagt Psalm 23"* → answers.
+
+---
+
 ## 1. Play-on-speaker (Cast) — local, no Google account
 
 Aria discovers `_google-cast` devices on the LAN (or uses a pinned one), opens
@@ -128,9 +156,10 @@ The action name is **"Aria"**, so the invocation is:
    | `RepeatIntent` | „wiederholen“, „repeat“ | — |
    | `HelpIntent` | „hilfe“, „was kannst du“ | — |
 
-   Plus the built-in **Default Fallback Intent** (routes to the webhook) — it
-   catches everything else and hands the raw transcript to the adapter, which
-   classifies play-vs-ask itself.
+    Plus the built-in **Default Fallback Intent** (routes to the webhook) — it
+    catches everything else and hands the raw transcript to the adapter, which
+    classifies play-vs-ask itself. The import above already enables its webhook;
+    verify: Intents → *Default Fallback Intent* → Fulfillment → *Webhook* checked.
 
 ### 2c. OAuth (so the webhook can verify the request)
 1. **APIs & Services → OAuth consent screen**: configure (External, your email).
@@ -138,10 +167,11 @@ The action name is **"Aria"**, so the invocation is:
    `https://console.dialogflow.com` to authorized origins.
 3. In the action, **set up OAuth**: authorized scopes **View your email address**
    (or "basic profile"); paste the **Client ID** into the action's OAuth field.
-4. Copy that **Client ID** and set it on the adapter:
-    ```
-    ARIA_GOOGLE_CLIENT_ID=1234567890-xxxxxxxx.apps.googleusercontent.com
-    ```
+4. Copy that **Client ID** and set it on the adapter (on li7; this rolls the pod):
+     ```
+     kubectl -n aria set env deploy/aria \
+       ARIA_GOOGLE_CLIENT_ID=1234567890-xxxxxxxx.apps.googleusercontent.com
+     ```
     The webhook rejects any token whose `aud` ≠ this client id (verified against
     Google's `tokeninfo`). Until it's set, `POST /google` answers **503**
     (not configured) — the endpoint is never open.

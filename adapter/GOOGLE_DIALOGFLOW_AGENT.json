@@ -178,6 +178,18 @@
       "conditionalFollowupIntents": [],
       "followupIntents": [],
       "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [],
+      "defaultExample": "Default",
+      "displayName": "Default Fallback Intent",
+      "webhookUsed": true,
+      "fallback": true,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
     }
   ],
   "agents": [
