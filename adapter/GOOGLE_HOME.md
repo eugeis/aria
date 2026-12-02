@@ -33,20 +33,29 @@ ARIA_CAST_DEVICE="192.168.1.20:8009"   # speaker LAN IP + :8009, or its friendly
 `https://aria.eisler-systems.de`. It does *not* have to be
 `server.public_base_url`.
 
-**Day-of, the exact commands** (the adapter runs as the `aria-ask` sidecar of
-the `aria` deployment):
+**Day-of, one command** (run on li7; the adapter runs as the `aria-ask`
+sidecar of the `aria` deployment and reads `ARIA_CAST_*` from the environment
+— so no image rebuild, just an env change + rollout):
+
+```
+deploy/li7/cast-dayof.sh 192.168.1.20                          # pin + enable + roll + verify
+deploy/li7/cast-dayof.sh 192.168.1.20 http://<li7-lan-ip>      # explicit stream URL
+deploy/li7/cast-dayof.sh --disable                             # undo it later
+```
+
+Find the speaker's LAN IP in the Google Home app (device details) or your
+router's client list. Pinning `ARIA_CAST_DEVICE` makes mDNS discovery
+unnecessary — the reliable path on k3s (see 1c).
+
+What the script does, or run by hand:
 
 ```
 kubectl -n aria set env deploy/aria \
   ARIA_CAST_ENABLED=1 \
   ARIA_CAST_URL="https://aria.eisler-systems.de" \
   ARIA_CAST_DEVICE="192.168.1.20:8009"
-kubectl -n aria rollout status deploy/aria
+kubectl -n aria rollout status deploy/aria   # rolls the whole pod (brain + adapter)
 ```
-
-Find the speaker's LAN IP in the Google Home app (device details) or your
-router's client list. Pinning `ARIA_CAST_DEVICE` makes mDNS discovery
-unnecessary — the reliable path on k3s (see 1c).
 
 ### 1b. Test it — three ways, easiest first
 
