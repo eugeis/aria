@@ -364,6 +364,7 @@
     <button id="pp-play" title="Play/Pause">▶</button>
     <button id="pp-next" title="Nächstes">⏭</button>
     <button id="pp-repeat" title="Wiederholen: aus" class="pp-transport">🔁</button>
+    <button id="pp-cast" title="Auf Google Home senden" class="pp-transport">📡</button>
   </div>
   <div class="player-progress">
     <div id="pp-bar" class="pp-bar"><div id="pp-fill" class="pp-fill"></div></div>
@@ -398,6 +399,19 @@
       <button type="submit">Speichern</button>
     </form>
     <p id="pw-error" class="error"></p>
+  </div>
+</div>
+
+<!-- Google Home cast-target picker (the adapter's /dl/cast/devices) -->
+<div id="cast-sheet" class="sheet hidden">
+  <div class="sheet-backdrop" data-close></div>
+  <div class="sheet-panel">
+    <div class="sheet-head">
+      <span>Google Home Gerät</span>
+      <button class="ghost" data-close>✕</button>
+    </div>
+    <div id="cast-sheet-list" class="sheet-list"></div>
+    <p id="cast-sheet-hint" class="muted"></p>
   </div>
 </div>
 

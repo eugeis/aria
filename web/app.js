@@ -505,6 +505,78 @@ $("pp-close").addEventListener("click", () => {
   $("player").classList.add("hidden");
 });
 
+// ── Google Home cast (send the current track to the speaker) ────────────
+const CAST_STORE = "aria.castDevice";
+let castDevice = null;
+try { castDevice = localStorage.getItem(CAST_STORE) || null; } catch (e) {}
+function updateCastBtn() {
+  const b = $("pp-cast");
+  if (!b) return;
+  b.classList.toggle("on", !!castDevice);
+  b.title = castDevice
+    ? "Sende-Ziel: " + castDevice + " (tappen, um zu ändern)"
+    : "Auf Google Home senden";
+}
+updateCastBtn();
+$("pp-cast").addEventListener("click", () => {
+  const cur = player.context?.[player.idx];
+  if (!cur) { toast("Kein Titel im Player", true); return; }
+  if (castDevice) castTo(castDevice, cur);
+  else openCastSheet(cur);
+});
+async function castTo(device, cur) {
+  try {
+    const r = await api("/dl/cast", {
+      method: "POST",
+      body: JSON.stringify({ track_id: cur.id, device }),
+    });
+    castDevice = device;
+    try { localStorage.setItem(CAST_STORE, device); } catch (e) {}
+    updateCastBtn();
+    toast("Auf " + (r.device || device) + " gespielt");
+  } catch (e) {
+    toast("Cast fehlgeschlagen: " + e.message, true);
+  }
+}
+function closeCastSheet() { $("cast-sheet").classList.add("hidden"); }
+async function openCastSheet(cur) {
+  const sheet = $("cast-sheet");
+  const list = $("cast-sheet-list");
+  const hint = $("cast-sheet-hint");
+  list.innerHTML = "";
+  hint.textContent = "Geräte werden gesucht …";
+  document.querySelectorAll("#cast-sheet [data-close]").forEach((b) => (b.onclick = closeCastSheet));
+  sheet.classList.remove("hidden");
+  let d;
+  try {
+    d = await api("/dl/cast/devices");
+  } catch (e) {
+    hint.textContent = "Fehler: " + e.message;
+    return;
+  }
+  const devs = d.devices || [];
+  if (!devs.length) {
+    hint.textContent =
+      (d.note || "Kein Google Home Gerät gefunden.") +
+      " — im Adapter [cast].enabled aktivieren und (ohne mDNS über das Pod-Netz) ARIA_CAST_DEVICE festpinnen.";
+    return;
+  }
+  hint.textContent = "";
+  devs.forEach((dev) => {
+    const row = document.createElement("button");
+    row.className = "sheet-row";
+    const name = document.createElement("span");
+    name.textContent = dev.friendly || dev.name || dev.addr;
+    const sub = document.createElement("span");
+    sub.className = "sheet-row-n muted";
+    sub.textContent = dev.model ? dev.model + " · " + dev.addr : dev.addr;
+    row.appendChild(name);
+    row.appendChild(sub);
+    row.onclick = () => { closeCastSheet(); castTo(dev.addr, cur); };
+    list.appendChild(row);
+  });
+}
+
 // ── reorganizer (layout moves, dedupe, LLM catalog suggestions) ─────────
 
 let reorgState = { plan: null, suggestions: [], accepted: new Set() };

@@ -500,7 +500,7 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .player { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
   .player-info { min-width: 0; max-width: 55vw; }
   .player-controls { order: 3; width: 100%; justify-content: center; margin-top: 4px; }
-  .player-controls button { width: 56px; height: 44px; font-size: 16px; }
+  .player-controls button { width: 48px; height: 44px; font-size: 16px; }
   .player-progress { order: 4; width: 100%; }
   #pp-time { min-width: 0; font-size: 11px; }
   #pp-close { position: absolute; top: 6px; right: 10px; }
