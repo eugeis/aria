@@ -24,6 +24,14 @@ set -euo pipefail
 NS=aria
 DEPLOY=aria
 
+command -v kubectl >/dev/null 2>&1 || { echo "error: kubectl not found on PATH" >&2; exit 1; }
+kubectl -n "$NS" get "deploy/$DEPLOY" >/dev/null 2>&1 || {
+  echo "error: deployment '$NS/$DEPLOY' not found — is kubectl pointed at the right cluster?" >&2
+  exit 1
+}
+echo "=== current pods (baseline, before any change) ==="
+kubectl -n "$NS" get pods --no-headers
+
 if [ "${1:-}" = "--disable" ]; then
   echo "=== disabling Cast (removing ARIA_CAST_* env) ==="
   kubectl -n "$NS" set env "deploy/$DEPLOY" \
