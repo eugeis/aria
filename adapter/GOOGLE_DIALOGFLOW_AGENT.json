@@ -1,0 +1,200 @@
+{
+  "intents": [
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "spiel", "type": 1 }, { "text": "queen", "type": 2, "parameterName": "query", "synsets": [] } ], "repeatCount": 1 },
+        { "parts": [ { "text": "spiele", "type": 1 }, { "text": "queen", "type": 2, "parameterName": "query", "synsets": [] } ], "repeatCount": 1 },
+        { "parts": [ { "text": "play", "type": 1 }, { "text": "queen", "type": 2, "parameterName": "query", "synsets": [] } ], "repeatCount": 1 },
+        { "parts": [ { "text": "mach", "type": 1 }, { "text": "rock", "type": 2, "parameterName": "query", "synsets": [] }, { "text": "an", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "leg", "type": 1 }, { "text": "etwas", "type": 2, "parameterName": "query", "synsets": [] }, { "text": "ein", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "parameters": [
+        { "id": "1a2b3c4d-0001-4a01-9001-playquery001", "parameterDisplayName": "query", "type": "@sys.any", "defaultValue": "", "prompts": [], "isList": false }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "PlayMusicIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "frage", "type": 1 }, { "text": "welche alben habe ich", "type": 2, "parameterName": "utterance", "synsets": [] } ], "repeatCount": 1 },
+        { "parts": [ { "text": "was sagt", "type": 1 }, { "text": "psalm 23", "type": 2, "parameterName": "utterance", "synsets": [] } ], "repeatCount": 1 },
+        { "parts": [ { "text": "sag mir", "type": 1 }, { "text": "die Antwort", "type": 2, "parameterName": "utterance", "synsets": [] } ], "repeatCount": 1 }
+      ],
+      "parameters": [
+        { "id": "1a2b3c4d-0002-4a02-9002-askutter0002", "parameterDisplayName": "utterance", "type": "@sys.any", "defaultValue": "", "prompts": [], "isList": false }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "AskIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "resumiere", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "mach weiter", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "spiel weiter", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "resume", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "PlayIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "pause", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "pausiere", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "pausier", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "PauseIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "stopp", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "stop", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "beende", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "StopIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "weiter", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "nächster titel", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "nächstes lied", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "NextIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "zurück", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "vorheriger titel", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "vorheriges lied", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "PreviousIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "zufall", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "shuffle", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "zufällig abspielen", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "ShuffleIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "wiederholen", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "repeat", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "wiederhole den titel", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "RepeatIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    },
+    {
+      "trainingPhrases": [
+        { "parts": [ { "text": "hilfe", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "was kannst du", "type": 1 } ], "repeatCount": 1 },
+        { "parts": [ { "text": "help", "type": 1 } ], "repeatCount": 1 }
+      ],
+      "messages": [ { "text": { "it": [] }, "speech": [], "type": 0 } ],
+      "defaultExample": [],
+      "displayName": "HelpIntent",
+      "webhookUsed": true,
+      "fallback": false,
+      "priority": 500000,
+      "webhookState": {},
+      "conditionalFollowupIntents": [],
+      "followupIntents": [],
+      "parentFollowupIntents": []
+    }
+  ],
+  "agents": [
+    {
+      "avgRating": 0,
+      "disabled": false,
+      "name": "aria-agent",
+      "defaultLanguage": "de",
+      "welcomePrompt": "Aria ist bereit. Sag etwa: spiel Musik, oder frage mich etwas.",
+      "fallbackPrompt": "Das habe ich nicht verstanden. Sag spiel etwas, oder stell mir eine Frage.",
+      "oneWordEscalationEnable": false,
+      "smlName": "aria-agent",
+      "webhook": { "usePlatformAgent": false }
+    }
+  ],
+  "contexts": [],
+  "entityTypes": [],
+  "followupIntentTypes": [],
+  "sessionIdParams": []
+}
