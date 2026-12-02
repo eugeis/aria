@@ -133,10 +133,11 @@ pub async fn handle_google(state: &Arc<AppState>, intent: GoogleIntent, device: 
         )
         .expect_response(true),
         GoogleIntent::PlayMusic { query } => handle_google_play(state, device, query).await,
-        GoogleIntent::Play => GoogleResponse::new("Weiter gespielt.").expect_response(true),
+        GoogleIntent::Play | GoogleIntent::Resume => {
+            cast_ok("Weiter gespielt.", crate::cast::cast_command(state, "resume").await)
+        }
         GoogleIntent::Pause => cast_ok("Pausiert.", crate::cast::cast_command(state, "pause").await),
         GoogleIntent::Stop => cast_ok("Gestoppt.", crate::cast::cast_command(state, "stop").await),
-        GoogleIntent::Resume => GoogleResponse::new("Weiter gespielt.").expect_response(true),
         GoogleIntent::Next | GoogleIntent::Previous | GoogleIntent::ToggleShuffle | GoogleIntent::Repeat => {
             GoogleResponse::new("Das geht per Google Home noch nicht — sag „spiel …“.").expect_response(true)
         }
