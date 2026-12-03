@@ -3,18 +3,18 @@ name = "aria-cast"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Google Cast sender: mDNS discovery of _google-cast speakers + the Cast v2 media protocol over WebSocket."
+description = "Google Cast sender: mDNS discovery + the Cast v2 channel protocol (TLS 1.2, protobuf CastMessage framing, device-auth handshake) as spoken by current Google devices."
 rust-version.workspace = true
 
 [dependencies]
-tokio = { version = "1", features = ["rt", "time", "net", "macros", "sync"] }
-# `connect` enables connect_async (dispatches ws:// to plaintext, wss:// to the
-# rustls backend); a TLS backend is required to define the stream type.
-# webpki-roots is pure-Rust (no OpenSSL), matches the brain's rustls stack.
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
-futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+tokio = { version = "1", features = ["rt", "time", "net", "macros", "sync", "io-util"] }
+# Cast receivers terminate TLS with a self-signed per-device cert; the
+# genuine-device check is the device-auth signature flow (see channel.rs).
+rustls = { version = "0.23", features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", features = ["ring"] }
 mdns-sd = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
+rand = "0.9"
