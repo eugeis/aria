@@ -339,9 +339,7 @@ fn apply_env(mut cfg: Config) -> Config {
         }
     }
     if let Ok(e) = std::env::var("ARIA_CAST_ENABLED") {
-        if let Ok(b) = e.parse::<bool>() {
-            cfg.cast.enabled = b;
-        }
+        cfg.cast.enabled = parse_enabled(&e);
     }
     if let Ok(d) = std::env::var("ARIA_CAST_DEVICE") {
         if !d.is_empty() {
@@ -356,6 +354,12 @@ fn apply_env(mut cfg: Config) -> Config {
         }
     }
     cfg
+}
+
+/// `bool::from_str` only accepts "true"/"false", so operators writing
+/// `ARIA_CAST_ENABLED=1` would be silently ignored.
+pub(crate) fn parse_enabled(s: &str) -> bool {
+    matches!(s.trim(), "1" | "true" | "yes" | "on")
 }
 
 pub(crate) fn parse_device_pins(s: &str) -> Vec<PinnedDevice> {
@@ -416,6 +420,16 @@ mod tests {
         assert_eq!(pins[0].addr, "192.168.11.81:8009");
         assert_eq!(pins[1].name, "Schlaffzimmer");
         assert_eq!(pins[1].addr, "192.168.11.82:8009");
+    }
+
+    #[test]
+    fn cast_enabled_accepts_operators_one() {
+        assert!(parse_enabled("1"));
+        assert!(parse_enabled("true"));
+        assert!(parse_enabled(" on "));
+        assert!(!parse_enabled("0"));
+        assert!(!parse_enabled("false"));
+        assert!(!parse_enabled(""));
     }
 
     #[test]
