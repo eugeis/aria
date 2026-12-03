@@ -16,13 +16,16 @@ The code is all deployed; this doc is the one-time setup.
 Cast and voice are independent. Do **A** first — it works in ~2 minutes and needs
 no Google account. Do **B** whenever, for voice control.
 
-**A. Cast — play Aria on the speaker (~2 min)**
-1. Speaker on the same LAN as li7, powered on (shows up in the Google Home app).
-2. Get its LAN IP — Google Home app → device details, or the router's client list.
-3. On li7: `deploy/li7/cast-dayof.sh <speaker-ip>`
-   (preflights the cluster, pins the speaker, enables Cast, rolls the pod, verifies).
-4. Web player: play a track → tap **📡** → pick the speaker → it plays.
-   - Picker empty → **1c** (pin + host-net, or the public stream URL).
+**A. Cast — play Aria on the speakers (~2 min)**
+1. Speakers on the same LAN as li7, powered on (show up in the Google Home app).
+2. Get their LAN IPs — Google Home app → device details, or the router's
+   client list (a port-8009 sweep of the subnet also finds them).
+3. On li7:
+   `deploy/li7/cast-dayof.sh "Wohnzimmer=<ip>:8009,Schlaffzimmer=<ip>:8009"`
+   (preflights the cluster, exposes the LAN NodePort, pins both speakers,
+   enables Cast, rolls the pod, verifies). First pin = voice default.
+4. Web player: play a track → tap **📡** → pick a room → it plays there.
+   - Picker empty → **1c** (pins must be `Name=ip:8009` on this network).
 
 **B. Voice — "Hey Google, frage Aria, …" (one-time, ~15 min)**
 1. **2a** — GCP project + enable the Dialogflow API.
@@ -51,37 +54,45 @@ On the adapter (env in the pod, or `[cast]` in `config.toml`):
 
 ```
 ARIA_CAST_ENABLED=1
-ARIA_CAST_URL=http://<LI7_LAN_IP>      # what the SPEAKER fetches (LAN route to Traefik)
-# optional — pin the speaker instead of auto-discover (recommended on k3s):
-ARIA_CAST_DEVICE="192.168.1.20:8009"   # speaker LAN IP + :8009, or its friendly name
+ARIA_CAST_URL=http://192.168.11.63:31890   # what the SPEAKERS pull (li7 LAN NodePort, plain HTTP)
+# pin the speakers instead of auto-discover (the reliable path on k3s, see 1c):
+ARIA_CAST_DEVICE="Wohnzimmer=192.168.11.81:8009,Schlaffzimmer=192.168.11.82:8009"
 ```
 
-`ARIA_CAST_URL` must be reachable **from the speaker**: your li7 LAN address
-(Traefik routes `/stream` → the adapter) or the public
-`https://aria.eisler-systems.de`. It does *not* have to be
-`server.public_base_url`.
+`ARIA_CAST_DEVICE` is a comma list of `Name=ip:port` pins (a bare `ip:port`
+works too). The **first pin is the voice default** — "Hey Google, frage Aria,
+spiel …" plays there. Every pin also shows up in the web 📡 picker, so the
+web UI can cast to any room.
+
+`ARIA_CAST_URL` must be reachable **from the speakers**. On this network the
+plain-HTTP NodePort is the reliable choice: `http://192.168.11.63` 308→HTTPS
+and `https://192.168.11.63` has no cert for the bare IP. The public
+`https://aria.eisler-systems.de` works too (hairpins through the FritzBox).
+The NodePort service is `deploy/li7/cast-lan-svc.yaml`.
 
 **Day-of, one command** (run on li7; the adapter runs as the `aria-ask`
 sidecar of the `aria` deployment and reads `ARIA_CAST_*` from the environment
 — so no image rebuild, just an env change + rollout):
 
 ```
-deploy/li7/cast-dayof.sh 192.168.1.20                          # pin + enable + roll + verify
-deploy/li7/cast-dayof.sh 192.168.1.20 http://<li7-lan-ip>      # explicit stream URL
-deploy/li7/cast-dayof.sh --disable                             # undo it later
+deploy/li7/cast-dayof.sh "Wohnzimmer=192.168.11.81:8009,Schlaffzimmer=192.168.11.82:8009"
+deploy/li7/cast-dayof.sh "Wohnzimmer=192.168.11.81:8009" http://<other-stream-url>
+deploy/li7/cast-dayof.sh --disable
 ```
 
-Find the speaker's LAN IP in the Google Home app (device details) or your
-router's client list. Pinning `ARIA_CAST_DEVICE` makes mDNS discovery
-unnecessary — the reliable path on k3s (see 1c).
+Find the speakers' LAN IPs in the Google Home app (device details) or your
+router's client list (a port-8009 sweep of the subnet also finds them).
+Pinning `ARIA_CAST_DEVICE` makes mDNS discovery unnecessary — the reliable
+path on k3s (see 1c).
 
 What the script does, or run by hand:
 
 ```
+kubectl apply -f deploy/li7/cast-lan-svc.yaml
 kubectl -n aria set env deploy/aria \
   ARIA_CAST_ENABLED=1 \
-  ARIA_CAST_URL="https://aria.eisler-systems.de" \
-  ARIA_CAST_DEVICE="192.168.1.20:8009"
+  ARIA_CAST_URL="http://192.168.11.63:31890" \
+  ARIA_CAST_DEVICE="Wohnzimmer=192.168.11.81:8009,Schlaffzimmer=192.168.11.82:8009"
 kubectl -n aria rollout status deploy/aria   # rolls the whole pod (brain + adapter)
 ```
 
@@ -100,19 +111,17 @@ kubectl -n aria rollout status deploy/aria   # rolls the whole pod (brain + adap
 ### 1c. Networking (k3s)
 
 The adapter runs in a pod on the overlay network (`10.42.x.x`), which is
-usually *not* L2 with your LAN — so mDNS discovery may not see the speaker, and
-the speaker must be able to fetch `ARIA_CAST_URL`. Two ways to make it work:
+*not* L2 with the LAN — mDNS discovery from the pod sees nothing (verified
+with real speakers on `192.168.11.0/24`: li7 sees them, the pod does not).
+So the reliable setup is:
 
-- **Pin the speaker** (`ARIA_CAST_DEVICE=192.168.1.x:8009`) and give the
-  adapter pod **host networking** (so it's on the LAN: reaches the speaker IP
-  and `ARIA_CAST_URL`), or
-- keep it on the overlay and set `ARIA_CAST_URL` to the public
-  `https://aria.eisler-systems.de` (the speaker pulls the stream over the
-  internet) + pin the speaker by its reachable IP.
-
-If `/dl/cast/devices` (or the web 📡 picker) returns an empty list, that's the
-pod not seeing LAN mDNS — pin the device and check the pod's network
-reachability to the speaker.
+- **Pin the speakers** (`ARIA_CAST_DEVICE="Room=ip:8009,…"`) — the pod's
+  egress reaches LAN IPs (masqueraded via the host), and the device picker
+  merges the configured pins into the list, so no mDNS is needed at all.
+- **Stream URL = the LAN NodePort** (`http://192.168.11.63:31890`, see 1a):
+  plain HTTP, no cert, no redirect. The public
+  `https://aria.eisler-systems.de` works too (hairpins through the FritzBox)
+  if a speaker ever has to pull from outside the LAN.
 
 ---
 
@@ -191,5 +200,7 @@ Dialogflow console → **Publish** the agent. Then on the speaker:
 - Play resolves against **your library** (the same engine the Alexa skill
   uses), then Casts to the speaker. It does not search YouTube for voice
   (that's the web UI).
-- One speaker at a time (the pinned / first-discovered device). Multi-speaker
-  targeting is a follow-up.
+- Multiple speakers: pin as many as you like
+  (`"Wohnzimmer=ip:8009,Schlaffzimmer=ip:8009"`). The web 📡 picker targets
+  any of them; voice plays on the **first** pin. Simultaneous
+  different-per-room playback (true multi-room) is a follow-up.

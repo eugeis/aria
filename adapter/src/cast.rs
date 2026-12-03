@@ -3,6 +3,7 @@
 //! speaker the stream URL, tell it to load+play. A Google Home speaker has no
 //! Alexa-style AudioPlayer, so Cast is its playback path.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,20 +34,37 @@ async fn handle_devices(State(state): State<Arc<AppState>>, headers: HeaderMap) 
     if authorized(&state.cfg, &headers).is_none() {
         return denied();
     }
-    match aria_cast::discover(DISCOVER_TIMEOUT).await {
-        Ok(devs) => Json(json!({
-            "ok": true,
-            "devices": devs.iter().map(|d| json!({
-                "name": d.name,
-                "friendly": d.friendly,
-                "model": d.model,
-                "addr": d.addr.to_string(),
-            })).collect::<Vec<_>>(),
-        }))
-        .into_response(),
-        Err(e) => Json(json!({ "ok": true, "devices": [], "note": e.to_string() }))
-            .into_response(),
+    let mut note: Option<String> = None;
+    let mut devs = match aria_cast::discover(DISCOVER_TIMEOUT).await {
+        Ok(d) => d,
+        Err(e) => {
+            note = Some(e.to_string());
+            Vec::new()
+        }
+    };
+    for p in state.cfg.cast.pinned.iter() {
+        if let Ok(addr) = p.addr.parse::<SocketAddr>() {
+            if !devs.iter().any(|d| d.addr == addr) {
+                devs.push(aria_cast::CastTarget {
+                    name: p.name.clone(),
+                    friendly: p.name.clone(),
+                    model: "pinned".into(),
+                    addr,
+                });
+            }
+        }
     }
+    Json(json!({
+        "ok": true,
+        "devices": devs.iter().map(|d| json!({
+            "name": d.name,
+            "friendly": d.friendly,
+            "model": d.model,
+            "addr": d.addr.to_string(),
+        })).collect::<Vec<_>>(),
+        "note": note,
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]

@@ -138,7 +138,18 @@ pub struct CastConfig {
     pub base_url: String,
     /// Pin a specific device (mDNS instance name, or `ip:port`). When set,
     /// discovery is skipped and this target is used. Empty = auto-discover.
+    /// Set to the first entry of `pinned` (the voice default).
     pub device: Option<String>,
+    /// All pins parsed from `ARIA_CAST_DEVICE` (comma list of `Name=ip:port`).
+    pub pinned: Vec<PinnedDevice>,
+}
+
+/// One entry of `ARIA_CAST_DEVICE`: `Name=ip:port`, or a bare `ip:port`
+/// / mDNS name, which then serves as its own name.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PinnedDevice {
+    pub name: String,
+    pub addr: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -334,7 +345,9 @@ fn apply_env(mut cfg: Config) -> Config {
     }
     if let Ok(d) = std::env::var("ARIA_CAST_DEVICE") {
         if !d.is_empty() {
-            cfg.cast.device = Some(d);
+            let pins = parse_device_pins(&d);
+            cfg.cast.device = pins.first().map(|p| p.addr.clone());
+            cfg.cast.pinned = pins;
         }
     }
     if let Ok(u) = std::env::var("ARIA_CAST_URL") {
@@ -343,6 +356,27 @@ fn apply_env(mut cfg: Config) -> Config {
         }
     }
     cfg
+}
+
+pub(crate) fn parse_device_pins(s: &str) -> Vec<PinnedDevice> {
+    s.split(',')
+        .filter_map(|e| {
+            let e = e.trim();
+            if e.is_empty() {
+                return None;
+            }
+            match e.split_once('=') {
+                Some((name, addr)) if !addr.trim().is_empty() => Some(PinnedDevice {
+                    name: name.trim().to_string(),
+                    addr: addr.trim().to_string(),
+                }),
+                _ => Some(PinnedDevice {
+                    name: e.to_string(),
+                    addr: e.to_string(),
+                }),
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -372,6 +406,25 @@ mod tests {
         assert_eq!(c.brain.timeout().as_millis(), 7500);
         assert!(c.collections.items[0].name == "music");
         assert!(c.scan.reindex_after_scan);
+    }
+
+    #[test]
+    fn parses_named_device_pins() {
+        let pins = parse_device_pins("Wohnzimmer=192.168.11.81:8009, Schlaffzimmer=192.168.11.82:8009");
+        assert_eq!(pins.len(), 2);
+        assert_eq!(pins[0].name, "Wohnzimmer");
+        assert_eq!(pins[0].addr, "192.168.11.81:8009");
+        assert_eq!(pins[1].name, "Schlaffzimmer");
+        assert_eq!(pins[1].addr, "192.168.11.82:8009");
+    }
+
+    #[test]
+    fn bare_device_pin_keeps_legacy_value() {
+        let pins = parse_device_pins("192.168.11.81:8009");
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].name, "192.168.11.81:8009");
+        assert_eq!(pins[0].addr, "192.168.11.81:8009");
+        assert!(parse_device_pins("").is_empty());
     }
 
     #[test]
