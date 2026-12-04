@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(test)]
 use rand::Rng;
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -202,8 +203,15 @@ fn virtual_connect_payload(conn_type: u32) -> Value {
 }
 
 impl CastSession {
+    /// Stable sender id shared by every Aria Cast connection to a speaker. The
+    /// 2026 firmware scopes a media session to the sender that created it
+    /// (LOAD); a pause/resume/stop from a *different* sender id is refused with
+    /// INVALID_MEDIA_SESSION_ID. A fixed id keeps the LOAD and the transport
+    /// commands on the same "sender", so the speaker controls work.
+    const SENDER_ID: &str = "aria";
+
     pub async fn connect(addr: SocketAddr) -> Result<Self, CastError> {
-        let source_id = random_id();
+        let source_id = Self::SENDER_ID.to_string();
         let mut ch = channel::Channel::tls_connect(addr).await?;
         ch.device_auth(&source_id).await?;
         let mut s = Self {
@@ -518,7 +526,8 @@ pub fn stream_url(base: &str, token: &str) -> String {
     format!("{base}/stream/{token}")
 }
 
-/// A random sender id (the id the receiver addresses its replies to).
+/// A random sender id (used by the test-only `connect_raw` + id-shape test).
+#[cfg(test)]
 fn random_id() -> String {
     let mut b = [0u8; 16];
     rand::rng().fill(&mut b);
