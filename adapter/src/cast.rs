@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::state::AppState;
@@ -157,6 +157,42 @@ async fn handle_devices(State(state): State<Arc<AppState>>, headers: HeaderMap) 
 struct CastBody {
     track_id: u64,
     device: Option<String>,
+    /// Multi-speaker: cast to every listed device (`ip:port` pins) at once.
+    /// When present (and non-empty) it takes precedence over `device`.
+    #[serde(default)]
+    devices: Option<Vec<String>>,
+}
+
+/// Per-device outcome of a multi-speaker cast/command.
+#[derive(Serialize, Clone)]
+struct DeviceResult {
+    device: String,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    friendly: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    addr: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+/// Record a cast play in the caller's per-user recent list (user realm) so
+/// the prev/next history covers speaker playback, not just in-app streaming.
+fn record_cast_play(state: &AppState, u: &crate::web::WebUser, track_id: u64) {
+    let lib = state.library.read().unwrap();
+    if let Some(tr) = lib.get(track_id) {
+        state.recent.record(
+            &u.user_key(),
+            crate::web::RecentItem {
+                title: tr.title.clone(),
+                artist: tr.artist.clone(),
+                kind: "play".into(),
+                track_id: Some(track_id),
+                path: None,
+                at: crate::web::fmt_time(std::time::SystemTime::now()),
+            },
+        );
+    }
 }
 
 /// Cast a library track to a Google Home speaker (cast principals only).
@@ -178,25 +214,41 @@ async fn handle_cast(
         )
             .into_response();
     }
+    // Multi-speaker: cast to every listed device in parallel, report
+    // per-device results. The recent record happens once for the play.
+    if let Some(devices) = body.devices.clone().filter(|d| !d.is_empty()) {
+        let track_id = body.track_id;
+        let mut futs = Vec::with_capacity(devices.len());
+        for dev in &devices {
+            let dev = dev.clone();
+            let st = state.clone();
+            futs.push(async move {
+                match cast_track(&st, track_id, Some(dev.as_str())).await {
+                    Ok(t) => DeviceResult {
+                        device: dev,
+                        ok: true,
+                        friendly: Some(t.friendly),
+                        addr: Some(t.addr.to_string()),
+                        error: None,
+                    },
+                    Err(e) => DeviceResult {
+                        device: dev,
+                        ok: false,
+                        friendly: None,
+                        addr: None,
+                        error: Some(e),
+                    },
+                }
+            });
+        }
+        let results = futures_util::future::join_all(futs).await;
+        record_cast_play(&state, &u, track_id);
+        let ok = results.iter().all(|r| r.ok);
+        return Json(json!({ "ok": ok, "results": results })).into_response();
+    }
     match cast_track(&state, body.track_id, body.device.as_deref()).await {
         Ok(t) => {
-            // Record the cast play in the caller's personal recent list (the
-            // user realm) so the prev/next history also covers speaker
-            // playback, not just in-app streaming.
-            let lib = state.library.read().unwrap();
-            if let Some(tr) = lib.get(body.track_id) {
-                state.recent.record(
-                    &u.user_key(),
-                    crate::web::RecentItem {
-                        title: tr.title.clone(),
-                        artist: tr.artist.clone(),
-                        kind: "play".into(),
-                        track_id: Some(body.track_id),
-                        path: None,
-                        at: crate::web::fmt_time(std::time::SystemTime::now()),
-                    },
-                );
-            }
+            record_cast_play(&state, &u, body.track_id);
             Json(json!({
                 "ok": true,
                 "device": t.friendly,
@@ -310,6 +362,10 @@ struct CastCommandBody {
     /// Target speaker (`ip:port` or mDNS name); defaults to the voice pin.
     #[serde(default)]
     device: Option<String>,
+    /// Multi-speaker: send the command to every listed device at once.
+    /// When present (and non-empty) it takes precedence over `device`.
+    #[serde(default)]
+    devices: Option<Vec<String>>,
 }
 
 /// Transport command (pause/resume/stop) to a specific speaker.
@@ -330,6 +386,36 @@ async fn handle_cast_command(
             Json(json!({ "ok": false, "error": "cast is disabled in config ([cast].enabled)" })),
         )
             .into_response();
+    }
+    // Multi-speaker: send the command to every listed device in parallel.
+    if let Some(devices) = body.devices.clone().filter(|d| !d.is_empty()) {
+        let mut futs = Vec::with_capacity(devices.len());
+        for dev in &devices {
+            let dev = dev.clone();
+            let st = state.clone();
+            let cmd = body.cmd.clone();
+            futs.push(async move {
+                match cast_command_on(&st, &cmd, Some(dev.as_str())).await {
+                    Ok(friendly) => DeviceResult {
+                        device: dev,
+                        ok: true,
+                        friendly: Some(friendly),
+                        addr: None,
+                        error: None,
+                    },
+                    Err(e) => DeviceResult {
+                        device: dev,
+                        ok: false,
+                        friendly: None,
+                        addr: None,
+                        error: Some(e),
+                    },
+                }
+            });
+        }
+        let results = futures_util::future::join_all(futs).await;
+        let ok = results.iter().all(|r| r.ok);
+        return Json(json!({ "ok": ok, "results": results })).into_response();
     }
     match cast_command_on(&state, &body.cmd, body.device.as_deref()).await {
         Ok(dev) => Json(json!({ "ok": true, "device": dev })).into_response(),

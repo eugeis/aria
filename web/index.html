@@ -438,15 +438,17 @@
   </div>
 </div>
 
-<!-- Google Home cast-target picker (the adapter's /dl/cast/devices) -->
+<!-- Google Home cast-target picker (the adapter's /dl/cast/devices).
+     Multi-select: tick one or more rooms, then Senden casts to all of them. -->
 <div id="cast-sheet" class="sheet hidden">
   <div class="sheet-backdrop" data-close></div>
   <div class="sheet-panel">
     <div class="sheet-head">
-      <span>Google Home Gerät</span>
+      <span>Google Home Ziele</span>
       <button class="ghost" data-close>✕</button>
     </div>
     <div id="cast-sheet-list" class="sheet-list"></div>
+    <button id="cast-sheet-send" class="cast-send" disabled>Senden</button>
     <p id="cast-sheet-hint" class="muted"></p>
   </div>
 </div>

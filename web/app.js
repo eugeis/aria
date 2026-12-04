@@ -568,14 +568,24 @@ $("pp-close").addEventListener("click", () => {
 // ── Google Home cast (send a track to the speaker) ──────────────────────
 // can_cast (from /dl/me) gates ALL cast UI: the row/card 📡 buttons (via the
 // body.can-cast class), the player's #pp-cast, and the persistent #cast-bar.
-// Without it, no /dl/cast* endpoint is ever called. The chosen device
-// persists in aria.castDevice. castState is session-only (the backend has no
-// "current cast" endpoint, so the bar shows only after an explicit cast).
-const CAST_STORE = "aria.castDevice";
+// Without it, no /dl/cast* endpoint is ever called. The chosen target(s)
+// persist in aria.castDevices (a pin list — multi-speaker; the old
+// aria.castDevice single pin is migrated). castState is session-only (the
+// backend has no "current cast" endpoint, so the bar shows only after an
+// explicit cast).
+const CAST_STORE = "aria.castDevices";
+const CAST_STORE_OLD = "aria.castDevice";
 let canCast = false;
-let castDevice = null;
-try { castDevice = localStorage.getItem(CAST_STORE) || null; } catch (e) {}
-let castState = null; // {device, name, playing, trackId, title}
+let castDevices = [];
+try {
+  const raw = localStorage.getItem(CAST_STORE) || localStorage.getItem(CAST_STORE_OLD) || "";
+  if (raw) castDevices = raw.startsWith("[") ? JSON.parse(raw) : [raw];
+  if (!Array.isArray(castDevices)) castDevices = [];
+} catch (e) { castDevices = []; }
+function saveCastDevices() {
+  try { localStorage.setItem(CAST_STORE, JSON.stringify(castDevices)); } catch (e) {}
+}
+let castState = null; // {devices, names, playing, trackId, title}
 
 function setCanCast(v) {
   canCast = !!v;
@@ -588,9 +598,9 @@ function setCanCast(v) {
 function updateCastBtn() {
   const b = $("pp-cast");
   if (!b) return;
-  b.classList.toggle("on", !!castDevice);
-  b.title = castDevice
-    ? "Sende-Ziel: " + castDevice + " (tappen, um zu ändern)"
+  b.classList.toggle("on", castDevices.length > 0);
+  b.title = castDevices.length
+    ? "Ziele: " + castDevices.length + " Gerät(e) (tappen, um zu ändern)"
     : "Auf Google Home senden";
 }
 updateCastBtn();
@@ -627,7 +637,8 @@ function updateCastBar() {
     return;
   }
   bar.classList.remove("hidden");
-  $("cast-bar-name").textContent = castState.name || castState.device;
+  $("cast-bar-name").textContent =
+    castState.names.length <= 2 ? castState.names.join(" + ") : castState.names.length + " Geräte";
   $("cast-bar-track").textContent = castState.title || "";
   const play = $("cast-bar-play");
   play.textContent = castState.playing ? "❚❚" : "▶";
@@ -667,22 +678,27 @@ $("pp-cast").addEventListener("click", () => {
   castTrackId(cur.id, cur.title);
 });
 
-async function castTo(dev, cur) {
-  const device = typeof dev === "string" ? dev : dev.addr;
-  const name = typeof dev === "string" ? dev : (dev.friendly || dev.name || dev.addr);
+// Cast a track to a set of speakers. devs = array of pins, names = array of
+// labels aligned with devs. The backend casts to each in parallel and reports
+// per-device results, so a partially failed cast still says how many landed.
+async function castTo(devs, names, cur) {
   try {
     const r = await api("/dl/cast", {
       method: "POST",
-      body: JSON.stringify({ track_id: cur.id, device }),
+      body: JSON.stringify({ track_id: cur.id, devices: devs }),
     });
-    castDevice = device;
-    try { localStorage.setItem(CAST_STORE, device); } catch (e) {}
+    castDevices = devs.slice();
+    saveCastDevices();
     updateCastBtn();
-    // Avoid double playback: the speaker now plays, so pause the browser.
+    // Avoid double playback: the speakers now play, so pause the browser.
     player.audio.pause();
-    castState = { device, name: name || r.device || device, playing: true, trackId: cur.id, title: cur.title || "?" };
+    castState = { devices: devs.slice(), names: names.slice(), playing: true, trackId: cur.id, title: cur.title || "?" };
     updateCastBar();
-    toast("Auf " + (r.device || name || device) + " gespielt");
+    const okCount = r.results ? r.results.filter((x) => x.ok).length : devs.length;
+    const label = names.length <= 2 ? names.join(" + ") : names.length + " Geräte";
+    toast(okCount === devs.length
+      ? "Auf " + label + " gespielt"
+      : "Auf " + okCount + " von " + devs.length + " Geräten gespielt");
   } catch (e) {
     toast("Cast fehlgeschlagen: " + e.message, true);
   }
@@ -695,7 +711,7 @@ async function castCommand(cmd) {
   try {
     await api("/dl/cast/command", {
       method: "POST",
-      body: JSON.stringify({ cmd, device: castState.device }),
+      body: JSON.stringify({ cmd, devices: castState.devices }),
     });
     if (cmd === "pause") castState.playing = false;
     else if (cmd === "resume") castState.playing = true;
@@ -716,12 +732,16 @@ $("cast-bar-name").addEventListener("click", () => {
 });
 
 function closeCastSheet() { $("cast-sheet").classList.add("hidden"); }
+let castSheetCur = null; // the {id, title} of the track being cast
 async function openCastSheet(cur) {
   const sheet = $("cast-sheet");
   const list = $("cast-sheet-list");
   const hint = $("cast-sheet-hint");
+  const send = $("cast-sheet-send");
+  castSheetCur = cur;
   list.innerHTML = "";
   hint.textContent = "Geräte werden gesucht …";
+  if (send) { send.disabled = true; send.textContent = "Senden"; }
   document.querySelectorAll("#cast-sheet [data-close]").forEach((b) => (b.onclick = closeCastSheet));
   sheet.classList.remove("hidden");
   let d;
@@ -739,19 +759,45 @@ async function openCastSheet(cur) {
     return;
   }
   hint.textContent = "";
+  const selected = new Set(castDevices); // pre-select the last cast targets
+  const refreshSend = () => {
+    if (!send) return;
+    send.textContent = selected.size ? "Senden (" + selected.size + ")" : "Senden";
+    send.disabled = selected.size === 0;
+  };
   devs.forEach((dev) => {
+    const isSel = selected.has(dev.addr);
     const row = document.createElement("button");
-    row.className = "sheet-row";
+    row.className = "sheet-row cast-check" + (isSel ? " sel" : "");
+    const box = document.createElement("span");
+    box.className = "cast-box";
+    box.textContent = isSel ? "✓" : "";
     const name = document.createElement("span");
-    name.textContent = (dev.friendly || dev.name || dev.addr) + (dev.addr === castDevice ? "  ✓" : "");
+    name.className = "cast-name";
+    name.textContent = dev.friendly || dev.name || dev.addr;
     const sub = document.createElement("span");
     sub.className = "sheet-row-n muted";
     sub.textContent = dev.model ? dev.model + " · " + dev.addr : dev.addr;
+    row.appendChild(box);
     row.appendChild(name);
     row.appendChild(sub);
-    row.onclick = () => { closeCastSheet(); castTo(dev, cur); };
+    row.onclick = () => {
+      const now = !selected.has(dev.addr);
+      if (now) selected.add(dev.addr); else selected.delete(dev.addr);
+      row.classList.toggle("sel", now);
+      box.textContent = now ? "✓" : "";
+      refreshSend();
+    };
     list.appendChild(row);
   });
+  refreshSend();
+  if (send) send.onclick = () => {
+    const chosen = devs.filter((x) => selected.has(x.addr));
+    const pins = chosen.map((x) => x.addr);
+    const names = chosen.map((x) => x.friendly || x.name || x.addr);
+    closeCastSheet();
+    castTo(pins, names, castSheetCur);
+  };
 }
 
 // ── reorganizer (layout moves, dedupe, LLM catalog suggestions) ─────────
