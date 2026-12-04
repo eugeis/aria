@@ -505,10 +505,26 @@ $("pp-close").addEventListener("click", () => {
   $("player").classList.add("hidden");
 });
 
-// ── Google Home cast (send the current track to the speaker) ────────────
+// ── Google Home cast (send a track to the speaker) ──────────────────────
+// can_cast (from /dl/me) gates ALL cast UI: the row/card 📡 buttons (via the
+// body.can-cast class), the player's #pp-cast, and the persistent #cast-bar.
+// Without it, no /dl/cast* endpoint is ever called. The chosen device
+// persists in aria.castDevice. castState is session-only (the backend has no
+// "current cast" endpoint, so the bar shows only after an explicit cast).
 const CAST_STORE = "aria.castDevice";
+let canCast = false;
 let castDevice = null;
 try { castDevice = localStorage.getItem(CAST_STORE) || null; } catch (e) {}
+let castState = null; // {device, name, playing, trackId, title}
+
+function setCanCast(v) {
+  canCast = !!v;
+  document.body.classList.toggle("can-cast", canCast);
+  const b = $("pp-cast");
+  if (b) b.classList.toggle("hidden", !canCast);
+  if (!canCast) { castState = null; updateCastBar(); }
+}
+
 function updateCastBtn() {
   const b = $("pp-cast");
   if (!b) return;
@@ -518,13 +534,75 @@ function updateCastBtn() {
     : "Auf Google Home senden";
 }
 updateCastBtn();
+
+// Keep --player-h in sync so the cast bar sits directly above the player.
+function syncPlayerH() {
+  const p = $("player");
+  const ph = p && !p.classList.contains("hidden") ? p.offsetHeight : 0;
+  document.documentElement.style.setProperty("--player-h", ph + "px");
+}
+window.addEventListener("resize", syncPlayerH);
+window.addEventListener("load", syncPlayerH);
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => syncPlayerH()).observe($("player"));
+}
+
+// The persistent "casting to <speaker>" bar. Shown only when can_cast AND a
+// track is currently cast. play/pause/stop target the SPEAKER via
+// POST /dl/cast/command (never the browser audio). The name is tappable to
+// change the device (fixes the old "can't switch room" bug).
+function updateCastBar() {
+  const bar = $("cast-bar");
+  if (!bar) return;
+  if (!canCast || !castState) {
+    bar.classList.add("hidden");
+    syncPlayerH();
+    return;
+  }
+  bar.classList.remove("hidden");
+  $("cast-bar-name").textContent = castState.name || castState.device;
+  $("cast-bar-track").textContent = castState.title || "";
+  const play = $("cast-bar-play");
+  play.textContent = castState.playing ? "❚❚" : "▶";
+  play.title = castState.playing ? "Pausieren" : "Abspielen";
+  syncPlayerH();
+}
+
+// Cast a track (by id) to a speaker: ALWAYS opens the device picker so the
+// user can (re)choose the room — the old bug was that a stored device made
+// the picker unreachable.
+function castTrackId(id, title) {
+  if (!canCast) return;
+  if (id == null) return toast("Kein Titel zum Senden", true);
+  openCastSheet({ id, title: title || "" });
+}
+
+// Playlist cards: the /dl/playlists summary has no items, so resolve the
+// first playable track lazily (only when the user actually taps cast).
+async function castPlaylistFirst(plId, title) {
+  if (!canCast) return;
+  try {
+    const r = await api(`/dl/playlists/${plId}`);
+    const first = (r.playlist?.items || []).find(
+      (it) => it.kind === "track" && it.track_id != null && it.playable !== false && !it.missing
+    );
+    if (!first) return toast("Kein abspielbarer Titel in der Playlist", true);
+    openCastSheet({ id: first.track_id, title: first.title || title || "" });
+  } catch (e) {
+    toast("Cast: " + e.message, true);
+  }
+}
+
+// The player's 📡 button: cast the current track (same picker flow).
 $("pp-cast").addEventListener("click", () => {
   const cur = player.context?.[player.idx];
   if (!cur) { toast("Kein Titel im Player", true); return; }
-  if (castDevice) castTo(castDevice, cur);
-  else openCastSheet(cur);
+  castTrackId(cur.id, cur.title);
 });
-async function castTo(device, cur) {
+
+async function castTo(dev, cur) {
+  const device = typeof dev === "string" ? dev : dev.addr;
+  const name = typeof dev === "string" ? dev : (dev.friendly || dev.name || dev.addr);
   try {
     const r = await api("/dl/cast", {
       method: "POST",
@@ -533,11 +611,43 @@ async function castTo(device, cur) {
     castDevice = device;
     try { localStorage.setItem(CAST_STORE, device); } catch (e) {}
     updateCastBtn();
-    toast("Auf " + (r.device || device) + " gespielt");
+    // Avoid double playback: the speaker now plays, so pause the browser.
+    player.audio.pause();
+    castState = { device, name: name || r.device || device, playing: true, trackId: cur.id, title: cur.title || "?" };
+    updateCastBar();
+    toast("Auf " + (r.device || name || device) + " gespielt");
   } catch (e) {
     toast("Cast fehlgeschlagen: " + e.message, true);
   }
 }
+
+// Speaker transport: pause / resume / stop target the SPEAKER (the stored
+// device), not the local player.
+async function castCommand(cmd) {
+  if (!canCast || !castState) return;
+  try {
+    await api("/dl/cast/command", {
+      method: "POST",
+      body: JSON.stringify({ cmd, device: castState.device }),
+    });
+    if (cmd === "pause") castState.playing = false;
+    else if (cmd === "resume") castState.playing = true;
+    else if (cmd === "stop") castState = null;
+    updateCastBar();
+  } catch (e) {
+    toast("Cast: " + e.message, true);
+  }
+}
+$("cast-bar-play").addEventListener("click", () => {
+  if (!castState) return;
+  castCommand(castState.playing ? "pause" : "resume");
+});
+$("cast-bar-stop").addEventListener("click", () => castCommand("stop"));
+$("cast-bar-name").addEventListener("click", () => {
+  if (!castState) return;
+  openCastSheet({ id: castState.trackId, title: castState.title });
+});
+
 function closeCastSheet() { $("cast-sheet").classList.add("hidden"); }
 async function openCastSheet(cur) {
   const sheet = $("cast-sheet");
@@ -566,13 +676,13 @@ async function openCastSheet(cur) {
     const row = document.createElement("button");
     row.className = "sheet-row";
     const name = document.createElement("span");
-    name.textContent = dev.friendly || dev.name || dev.addr;
+    name.textContent = (dev.friendly || dev.name || dev.addr) + (dev.addr === castDevice ? "  ✓" : "");
     const sub = document.createElement("span");
     sub.className = "sheet-row-n muted";
     sub.textContent = dev.model ? dev.model + " · " + dev.addr : dev.addr;
     row.appendChild(name);
     row.appendChild(sub);
-    row.onclick = () => { closeCastSheet(); castTo(dev.addr, cur); };
+    row.onclick = () => { closeCastSheet(); castTo(dev, cur); };
     list.appendChild(row);
   });
 }
@@ -906,7 +1016,7 @@ async function loadRecent() {
       <span class="t-title">${esc(e.title)}</span>
       <span class="t-meta muted">${esc(e.artist || "")} · ${esc(e.at || "")}</span>
       <span class="t-dur"></span>
-      <span class="t-actions">${e.track_id != null ? `<button class="act" data-recent-play="${e.track_id}" title="Nochmal abspielen">▶</button>` : ""}</span>
+      <span class="t-actions">${e.track_id != null ? `<button class="act" data-recent-play="${e.track_id}" title="Nochmal abspielen">▶</button><button class="act cast-btn" data-act="cast" data-id="${e.track_id}" data-title="${esc(e.title)}" title="Auf Google Home senden">📡</button>` : ""}</span>
     </div>`
     )
     .join("");
@@ -1157,6 +1267,9 @@ async function boot() {
   setOfflineMode(!navigator.onLine);
   const u = me.user || {};
   window.__me = u;
+  setCanCast(u.can_cast);
+  // The admin nav item is admin-only (the view itself is guarded in showView).
+  $("nav-admin-item").classList.toggle("hidden", u.role !== "admin");
   const isSso = u.provider === "google" || String(u.user || "").startsWith("google:");
   const who = u.name || u.user || "?";
   // The tenant dim is the app's GROUP (the household) — one for a long
@@ -1231,7 +1344,7 @@ $("logout").addEventListener("click", async () => {
   MosaicLogin.logout();
 });
 
-// ── views (sidebar / bottom nav: Medien · Suche · Playlists · Werkzeuge) ──
+// ── views (☰ nav sheet: Medien · Suche · Playlists · Fragen · Werkzeuge) ──
 //
 // Few, purpose-based sections (Spotify/Plex style): "Medien" is the whole
 // listening surface (home cards + library drill-down + album), "Werkzeuge"
@@ -1244,17 +1357,27 @@ let currentTool = "queue";
 // Every view is a real URL: deep links + refresh land on it (the server
 // serves the shell), back/forward walk the views (the MosaicRouter part),
 // and the SSO login returns to the current view (next=<path>).
-const VIEW_PATHS = { home: "/", search: "/search", playlists: "/playlists", ask: "/ask", tools: "/tools" };
+const VIEW_PATHS = { home: "/", search: "/search", playlists: "/playlists", ask: "/ask", tools: "/tools", admin: "/admin" };
 MosaicRouter.on("/", () => showView("home"));
 MosaicRouter.on("/search", () => showView("search"));
 MosaicRouter.on("/playlists", () => showView("playlists"));
 MosaicRouter.on("/ask", () => showView("ask"));
 MosaicRouter.on("/tools", () => showView("tools"));
+MosaicRouter.on("/admin", () => showView("admin"));
 MosaicRouter.notFound(() => MosaicRouter.replace("/"));
 
 function showView(name) {
   currentView = name;
-  document.querySelectorAll(".sidebar button[data-view], #bottom-nav button[data-view]").forEach((x) =>
+  closeNavSheet(); // any view change closes the ☰ menu (bible NavMenu pattern)
+  // The admin view is gated client-side too: a non-admin (or a not-yet-authed
+  // deep link, where window.__me is unset) is bounced home — the brain's
+  // /api/admin/* is default-deny. (!isAdmin() is true when __me is unset,
+  // unlike isReadOnly() which is falsy then.)
+  if (name === "admin" && !isAdmin()) {
+    MosaicRouter.replace("/");
+    return;
+  }
+  document.querySelectorAll("#nav-sheet button[data-view]").forEach((x) =>
     x.classList.toggle("active", x.dataset.view === name)
   );
   document.querySelectorAll(".view").forEach((x) => x.classList.toggle("active", x.id === `view-${name}`));
@@ -1267,6 +1390,8 @@ function showView(name) {
     showTool(currentTool);
   } else if (name === "home") {
     stopDrill();
+  } else if (name === "admin") {
+    loadAdmin();
   }
   if (name !== "tools") stopSrcPreview();
 }
@@ -1285,12 +1410,204 @@ function showTool(name) {
   if (name !== "sounds") stopSrcPreview();
 }
 
-document.querySelectorAll(".sidebar button[data-view], #bottom-nav button[data-view]").forEach((b) =>
+document.querySelectorAll("#nav-sheet button[data-view]").forEach((b) =>
   b.addEventListener("click", () => MosaicRouter.go(VIEW_PATHS[b.dataset.view]))
 );
 document.querySelectorAll("#tool-tabs button[data-tool]").forEach((b) =>
   b.addEventListener("click", () => showTool(b.dataset.tool))
 );
+
+// ── nav sheet (the ☰ bottom sheet, the bible-app pattern) ───────────────
+// One shell-level sheet opened by the topbar ☰; a 3-column icon+label nav
+// grid + the account row. Tapping an item navigates (showView closes it);
+// Esc and the backdrop close it.
+function openNavSheet() { $("nav-sheet").classList.remove("hidden"); }
+function closeNavSheet() { $("nav-sheet").classList.add("hidden"); }
+$("nav-menu-btn").addEventListener("click", openNavSheet);
+document.querySelectorAll("#nav-sheet [data-close]").forEach((b) => (b.onclick = closeNavSheet));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeNavSheet(); });
+
+// ── admin (user management over the brain's /api/admin/* — admin-only) ───
+// The brain's default-deny authz requires the caller's JWT role to be admin;
+// the view is additionally gated client-side (the nav item + the showView
+// bounce). The role ladder comes from GET /api/iam. NOTE: the brain's
+// PUT /api/admin/users/{id} REPLACES the whole user and the password hash is
+// never returned, so a full-PUT (the enabled toggle) clears the password —
+// the admin resets it via the 🔑 button. Role changes use the single-role
+// endpoints (POST/DELETE .../roles/{roleId}) to avoid that.
+let adminRoles = [];      // [{role, level}] from GET /api/iam
+let adminDefaultRole = "";
+let adminUsers = [];      // the user list from GET /api/admin/users
+
+function isAdmin() {
+  return !!(window.__me && window.__me.role === "admin");
+}
+
+async function loadAdmin() {
+  if (!isAdmin()) return;
+  try {
+    const iam = await api("/api/iam");
+    adminRoles = (iam.roles || []).slice().sort((a, b) => (a.level || 0) - (b.level || 0));
+    adminDefaultRole = iam.default_role || "";
+  } catch (e) {
+    adminRoles = [];
+    adminDefaultRole = "";
+  }
+  const sel = $("admin-new-role");
+  if (sel) {
+    sel.innerHTML = adminRoles
+      .map((r) => `<option value="${esc(r.role)}">${esc(r.role)}</option>`)
+      .join("");
+    const def = adminDefaultRole || (adminRoles[0] && adminRoles[0].role) || "";
+    if (def) sel.value = def;
+  }
+  await loadAdminUsers();
+}
+
+async function loadAdminUsers() {
+  if (!isAdmin()) return;
+  let r;
+  try {
+    r = await api("/api/admin/users");
+  } catch (e) {
+    $("admin-users").innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    return;
+  }
+  adminUsers = r.users || [];
+  renderAdminUsers();
+}
+
+function adminRoleOptions(selected) {
+  // A "—" placeholder so a user with no role isn't shown a role they don't have.
+  const placeholder = `<option value=""${!selected ? " selected" : ""}>—</option>`;
+  return placeholder + adminRoles
+    .map((r) => `<option value="${esc(r.role)}"${r.role === selected ? " selected" : ""}>${esc(r.role)}</option>`)
+    .join("");
+}
+
+function renderAdminUsers() {
+  const box = $("admin-users");
+  if (!adminUsers.length) {
+    box.innerHTML = `<p class="muted">Keine Benutzer.</p>`;
+    return;
+  }
+  box.innerHTML = adminUsers
+    .map((u) => {
+      const email = u.email ? ` <span class="muted">· ${esc(u.email)}</span>` : "";
+      const curRole = (u.roles || [])[0] || "";
+      return `
+    <div class="pl-row admin-user-row">
+      <span class="t-no"></span>
+      <span class="t-title">${esc(u.username)}${email}</span>
+      <span class="t-meta muted">${u.enabled ? "aktiv" : "deaktiviert"}</span>
+      <span class="t-dur"></span>
+      <span class="t-actions">
+        <select class="admin-role" data-user="${esc(u.id)}" title="Rolle">${adminRoleOptions(curRole)}</select>
+        <label class="admin-enabled" title="Aktiviert / deaktiviert"><input type="checkbox" data-user="${esc(u.id)}"${u.enabled ? " checked" : ""}> aktiv</label>
+        <button class="act" data-admin-pw="${esc(u.id)}" title="Passwort zurücksetzen">🔑</button>
+        <button class="act danger" data-admin-del="${esc(u.id)}" title="Löschen">✕</button>
+      </span>
+    </div>`;
+    })
+    .join("");
+}
+
+// Create: POST /api/admin/users (the IamUser body has NO plain-password
+// field — only password_hash) + a second PUT .../password to set it.
+$("admin-create-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const username = $("admin-new-username").value.trim();
+  const password = $("admin-new-password").value;
+  const role = $("admin-new-role").value;
+  if (!username) return toast("Benutzername fehlt", true);
+  if (!password) return toast("Passwort fehlt", true);
+  try {
+    const r = await api("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ username, roles: [role], enabled: true }),
+    });
+    await api(`/api/admin/users/${r.id}/password`, {
+      method: "PUT",
+      body: JSON.stringify({ password }),
+    });
+    $("admin-create-form").reset();
+    toast(`Benutzer „${username}“ angelegt`);
+    await loadAdminUsers();
+  } catch (err) {
+    toast("Anlegen fehlgeschlagen: " + err.message, true);
+  }
+});
+
+// User-list mutations (delegated): role change + the enabled toggle fire on
+// `change`; password reset + delete fire on `click`.
+$("admin-users").addEventListener("change", async (e) => {
+  const t = e.target;
+  if (t.classList && t.classList.contains("admin-role")) {
+    const id = t.dataset.user;
+    const newRole = t.value;
+    const u = adminUsers.find((x) => x.id === id);
+    const oldRole = (u && u.roles ? u.roles : [])[0] || "";
+    if (oldRole === newRole) return;
+    try {
+      if (oldRole) await api(`/api/admin/users/${id}/roles/${encodeURIComponent(oldRole)}`, { method: "DELETE" });
+      if (newRole) await api(`/api/admin/users/${id}/roles/${encodeURIComponent(newRole)}`, { method: "POST", body: JSON.stringify({ role: newRole }) });
+      toast(`Rolle von „${(u && u.username) || id}“ → ${newRole || "(keine)"}`);
+    } catch (err) {
+      toast("Rolle ändern fehlgeschlagen: " + err.message, true);
+    }
+    await loadAdminUsers();
+  } else if (t.tagName === "INPUT" && t.type === "checkbox" && t.dataset.user) {
+    const id = t.dataset.user;
+    const enabled = t.checked;
+    const u = adminUsers.find((x) => x.id === id);
+    if (!enabled && !confirm(`Benutzer „${(u && u.username) || id}“ deaktivieren? (Das Passwort wird dabei zurückgesetzt — danach per 🔑 neu setzen.)`)) {
+      t.checked = true;
+      return;
+    }
+    try {
+      // The brain's PUT replaces the whole user, so fetch the full record
+      // (snake_case) and send it back with the changed `enabled`.
+      const full = await api(`/api/admin/users/${id}`);
+      full.enabled = enabled;
+      await api(`/api/admin/users/${id}`, { method: "PUT", body: JSON.stringify(full) });
+      toast(`Benutzer „${(u && u.username) || id}“ ${enabled ? "aktiviert" : "deaktiviert"}`);
+    } catch (err) {
+      toast("Ändern fehlgeschlagen: " + err.message, true);
+    }
+    await loadAdminUsers();
+  }
+});
+
+$("admin-users").addEventListener("click", async (e) => {
+  const pw = e.target.closest("[data-admin-pw]");
+  if (pw) {
+    const id = pw.dataset.adminPw;
+    const u = adminUsers.find((x) => x.id === id);
+    const password = prompt(`Neues Passwort für „${(u && u.username) || id}“:`);
+    if (password === null) return;
+    if (!password) return toast("Passwort leer — abgebrochen", true);
+    try {
+      await api(`/api/admin/users/${id}/password`, { method: "PUT", body: JSON.stringify({ password }) });
+      toast(`Passwort von „${(u && u.username) || id}“ zurückgesetzt`);
+    } catch (err) {
+      toast("Passwort zurücksetzen fehlgeschlagen: " + err.message, true);
+    }
+    return;
+  }
+  const del = e.target.closest("[data-admin-del]");
+  if (del) {
+    const id = del.dataset.adminDel;
+    const u = adminUsers.find((x) => x.id === id);
+    if (!confirm(`Benutzer „${(u && u.username) || id}“ wirklich löschen?`)) return;
+    try {
+      await api(`/api/admin/users/${id}`, { method: "DELETE" });
+      toast(`Benutzer „${(u && u.username) || id}“ gelöscht`);
+      await loadAdminUsers();
+    } catch (err) {
+      toast("Löschen fehlgeschlagen: " + err.message, true);
+    }
+  }
+});
 
 // ── ask — the /api/assistant/chat surface (the bible Ask, ADR 0178) ──────
 // Streaming SSE (sources / react / delta / error / done), markdown + the
@@ -1536,14 +1853,26 @@ function artSrcs(artId, artist, album) {
   return srcs;
 }
 
-// A card: cover + name + sub + optional hover play.
+// The first playable track id of a list of library track objects (cards
+// represent many tracks; casting starts at the first playable one).
+function firstPlayableId(tracks) {
+  for (const t of tracks || []) {
+    if (t && t.id != null && t.playable !== false) return t.id;
+  }
+  return null;
+}
+
+// A card: cover + name + sub + optional hover play + optional cast.
 function cardHtml(opts) {
-  const { name, sub, art, play, data } = opts;
+  const { name, sub, art, play, data, cast } = opts;
   const playBtn = play
     ? `<button class="card-play" data-play-ids="${play}" title="Abspielen">▶</button>`
     : "";
+  const castBtn = cast != null
+    ? `<button class="card-cast cast-btn" data-act="cast" data-id="${cast}" data-title="${esc(name)}" title="Auf Google Home senden">📡</button>`
+    : "";
   return `<div class="card" data-card="${data || ""}">
-    <div class="card-cover">${art || `<div class="card-art tile" style="background:${tileColor(name)}">${(name || "?").charAt(0).toUpperCase()}</div>`}${playBtn}</div>
+    <div class="card-cover">${art || `<div class="card-art tile" style="background:${tileColor(name)}">${(name || "?").charAt(0).toUpperCase()}</div>`}${playBtn}${castBtn}</div>
     <div class="card-name" title="${esc(name)}">${esc(name)}</div>
     ${sub ? `<div class="card-sub muted">${esc(sub)}</div>` : ""}
   </div>`;
@@ -1584,6 +1913,7 @@ function renderHome() {
           art: l.art,
           play: l.ids.join(","),
           data: `folder:${encodeURIComponent(l.name)}`,
+          cast: l.ids[0],
         })
       )));
     // Genres (second level of the folder tree, aggregated across languages)
@@ -1602,6 +1932,7 @@ function renderHome() {
           art: artImgHtml(a.name, artSrcs(a.art_id, a.name, "")),
           play: artistIds(a).join(","),
           data: `artist:${encodeURIComponent(a.name)}`,
+          cast: firstPlayableId(a.albums.flatMap((al) => al.tracks)),
         })
       )));
   }
@@ -1609,7 +1940,7 @@ function renderHome() {
   if (playlistsCache.length)
     rows.push(rowHtml("Playlists", playlistsCache.slice(0, 12).map((p) =>
       `<div class="card card-playlist" data-pl-open="${p.id}">
-        <div class="card-cover pl-cover"><span>≡</span></div>
+        <div class="card-cover pl-cover"><span>≡</span><button class="card-cast cast-btn" data-act="cast-pl" data-id="${p.id}" data-title="${esc(p.name)}" title="Auf Google Home senden">📡</button></div>
         <div class="card-name">${esc(p.name)}</div>
         <div class="card-sub muted">${p.items ? p.items.length : 0} Titel</div>
       </div>`
@@ -1714,6 +2045,7 @@ function genreCards(musik, genre) {
       art: artImgHtml(al.album || al.artist, artSrcs((al.tracks.find((t) => t.has_art) || {}).id, al.artist, al.album)),
       play: al.tracks.map((t) => t.id).join(","),
       data: `album:${encodeURIComponent(al.artist)}¦${encodeURIComponent(al.album)}`,
+      cast: firstPlayableId(al.tracks),
     })
   );
 }
@@ -1730,6 +2062,7 @@ function drillCards(musik) {
         art: artImgHtml(a.name, artSrcs(a.art_id, a.name, "")),
         play: artistIds(a).join(","),
         data: `artist:${encodeURIComponent(a.name)}`,
+        cast: firstPlayableId(a.albums.flatMap((al) => al.tracks)),
       })
     );
   }
@@ -1754,6 +2087,7 @@ function drillCards(musik) {
         art: artImgHtml(al.album || al.artist, artSrcs((al.tracks.find((t) => t.has_art) || {}).id, al.artist, al.album)),
         play: al.tracks.map((t) => t.id).join(","),
         data: `album:${encodeURIComponent(al.artist)}¦${encodeURIComponent(al.album)}`,
+        cast: firstPlayableId(al.tracks),
       })
     );
   }
@@ -1766,6 +2100,7 @@ function drillCards(musik) {
       art: l.art,
       play: l.ids.join(","),
       data: `folder:${encodeURIComponent(l.full)}`,
+      cast: l.ids[0],
     })
   );
 }
@@ -1866,6 +2201,9 @@ function openGenre(name) {
 }
 
 function handleCardClick(e) {
+  // A cast button inside the card: don't navigate — let the global
+  // data-act dispatcher (document-level) handle the cast action.
+  if (e.target.closest("[data-act='cast'], [data-act='cast-pl']")) return;
   const chip = e.target.closest("[data-chip-genre]");
   if (chip) {
     openGenre(decodeURIComponent(chip.dataset.chipGenre));
@@ -1927,6 +2265,7 @@ function openArtistAlbums(artist) {
         art: artImgHtml(al.name || a.name, artSrcs(al.art_id, a.name, al.name)),
         play: al.tracks.map((t) => t.id).join(","),
         data: `album:${encodeURIComponent(a.name)}¦${encodeURIComponent(al.name)}`,
+        cast: firstPlayableId(al.tracks),
       })
     )
     .join("");
@@ -1938,6 +2277,8 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const act = b.dataset.act;
   if (act === "play") playTrackId(Number(b.dataset.id));
+  else if (act === "cast") castTrackId(Number(b.dataset.id), b.dataset.title);
+  else if (act === "cast-pl") castPlaylistFirst(b.dataset.id, b.dataset.title);
   else if (act === "pladd") addTrackToPlaylist(Number(b.dataset.id));
   else if (act === "playall-ids") playIds(b.dataset.ids.split(",").filter(Boolean));
   else if (act === "playall-album") playAlbum(b.dataset.artist, b.dataset.album);
@@ -2044,6 +2385,7 @@ function trackRowHtml(t) {
     <span class="t-dur">${fmtDur(Math.round((t.duration_ms || 0) / 1000))}</span>
     <span class="t-actions">
       <button class="act" data-act="play" data-id="${t.id}" title="Abspielen">▶</button>
+      <button class="act cast-btn" data-act="cast" data-id="${t.id}" data-title="${esc(t.title)}" title="Auf Google Home senden">📡</button>
       <button class="act" data-act="pladd" data-id="${t.id}" title="Zur Playlist">＋</button>
     </span>
   </div>`;
@@ -2349,6 +2691,7 @@ function plCardHtml(p) {
         <div class="pl-card-name">${esc(p.name)}${p.is_mine ? "" : ` <span class="owner-chip">von ${esc(p.owner)}</span>`}</div>
         <div class="muted">${p.count} Titel${shared ? " · 👥 geteilt" : ""}${p.updated_at ? " · " + esc(p.updated_at) : ""}</div>
       </div>
+      <button class="pl-card-cast cast-btn" data-act="cast-pl" data-id="${p.id}" data-title="${esc(p.name)}" title="Auf Google Home senden">📡</button>
       ${
         p.is_mine
           ? `<button class="share-toggle ${shared ? "on" : ""}" data-share="${p.id}" title="${shared ? "Teilen aufheben" : "Mit der Gruppe teilen"}">${shared ? "👥" : "👤"}</button>`
@@ -2403,6 +2746,7 @@ function renderPlItems(canEdit = true) {
       <span class="t-dur">${it.duration_ms ? fmtMs(it.duration_ms) : "–"}</span>
       <span class="t-actions">
         ${it.kind === "track" && it.playable !== false && !it.missing ? `<button class="act" data-act="pl-play" data-pos="${i}" title="Abspielen">▶</button>` : ""}
+        ${it.kind === "track" && it.track_id != null && it.playable !== false && !it.missing ? `<button class="act cast-btn" data-act="cast" data-id="${it.track_id}" data-title="${esc(it.title)}" title="Auf Google Home senden">📡</button>` : ""}
         ${canEdit ? `
         <button class="act" data-act="pl-up" data-pos="${i}" title="Nach oben">↑</button>
         <button class="act" data-act="pl-down" data-pos="${i}" title="Nach unten">↓</button>
@@ -2476,6 +2820,9 @@ async function addToPlaylist(items, plId, done) {
 }
 
 $("pl-list").addEventListener("click", (e) => {
+  // A cast button inside the card: don't open the playlist — let the global
+  // data-act dispatcher handle the cast action.
+  if (e.target.closest("[data-act='cast-pl']")) return;
   const share = e.target.closest("[data-share]");
   if (share) {
     e.stopPropagation();

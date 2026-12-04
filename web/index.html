@@ -21,37 +21,11 @@
 <div id="login"></div>
 
 <div class="app">
-  <!-- SIDEBAR (desktop / tablet) -->
-  <aside class="sidebar">
-    <div class="brand"><img src="/icon.svg" alt="" width="30" height="30"> <span class="brand-name">Aria</span></div>
-    <nav class="side-nav">
-      <button data-view="home" class="active"><span class="sv-ic">♫</span> Medien</button>
-      <button data-view="playlists"><span class="sv-ic">≡</span> Playlists <span id="pl-count" class="count hidden">0</span></button>
-      <button data-view="ask"><span class="sv-ic">✦</span> Fragen</button>
-      <button data-view="tools"><span class="sv-ic">⚒</span> Werkzeuge <span id="tools-count" class="count hidden">0</span></button>
-    </nav>
-    <div class="side-foot">
-      <span id="lib-total" class="muted"></span>
-      <span id="sync-badge" class="sync-badge hidden"></span>
-      <div class="side-account">
-        <div class="avatar" id="acc-avatar">?</div>
-        <div class="acc-text">
-          <div class="acc-name" id="acc-name">…</div>
-          <div class="acc-sub muted" id="acc-sub"></div>
-        </div>
-        <div class="acc-actions">
-          <button id="acc-passkey" class="ghost hidden" title="Passkey registrieren (Fingerabdruck / Gesichtserkennung)">🔑</button>
-          <button id="acc-pw" class="ghost hidden" title="Passwort ändern">✎</button>
-          <button id="logout" class="ghost hidden" title="Abmelden">⏻</button>
-        </div>
-      </div>
-      <span id="cookie-badge" class="badge muted acc-yt">YT-Sitzung: ?</span>
-    </div>
-  </aside>
-
-  <!-- MAIN -->
+  <!-- MAIN (phone-first: the nav lives in the ☰ bottom sheet at every width) -->
   <div class="main">
     <header class="topbar">
+      <button class="topbar-menu" id="nav-menu-btn" title="Menü" aria-label="Menü">☰</button>
+      <div class="brand topbar-brand"><img src="/icon.svg" alt="" width="26" height="26"> <span class="brand-name">Aria</span></div>
       <div class="searchbox">
         <span class="sb-ic">⌕</span>
         <input id="search-q" type="search" placeholder="Titel, Künstler, Album suchen …" autocomplete="off">
@@ -319,6 +293,25 @@
         </div>
       </div>
     </section>
+
+    <!-- ADMIN (user management over the brain's /api/admin/* — admin-only;
+         the nav item + this view are hidden for non-admins, and showView
+         bounces a direct /admin deep link home) -->
+    <section id="view-admin" class="view">
+      <h2>Benutzer verwalten</h2>
+      <p class="muted">Konten anlegen, Rollen zuweisen, aktivieren/deaktivieren, Passwort zurücksetzen, löschen. Nur für Admins.</p>
+      <div class="admin-create-wrap">
+        <h3>Neuer Benutzer</h3>
+        <form id="admin-create-form" class="admin-create">
+          <input id="admin-new-username" type="text" placeholder="Benutzername" autocomplete="off" required>
+          <input id="admin-new-password" type="password" placeholder="Passwort" autocomplete="new-password" required>
+          <select id="admin-new-role" title="Rolle"></select>
+          <button type="submit">Anlegen</button>
+        </form>
+      </div>
+      <h3>Benutzer</h3>
+      <div id="admin-users" class="pl-items"></div>
+    </section>
   </div>
   <!-- RIGHT RAIL (≥1280px) — the `layout: app` window model (ADR 0168): a
        persistent "Now Playing" + queue column, the desktop counterpart of
@@ -341,17 +334,60 @@
   </aside>
 </div>
 
-<!-- MOBILE BOTTOM NAV (<= 720px) — sidebar hides, these 4 stay -->
-<nav id="bottom-nav" class="bottom-nav">
-  <button data-view="home" class="active"><span class="bn-ic">♫</span>Medien</button>
-  <button data-view="search"><span class="bn-ic">⌕</span>Suche</button>
-  <button data-view="playlists"><span class="bn-ic">≡</span>Playlists<span id="bn-pl-count" class="count hidden">0</span></button>
-  <button data-view="ask"><span class="bn-ic">✦</span>Fragen</button>
-  <button data-view="tools"><span class="bn-ic">⚒</span>Werkzeuge<span id="bn-tools-count" class="count hidden">0</span></button>
-</nav>
+  <!-- CAST BAR — persistent "casting to <speaker>" control (Feature A):
+       shown only when can_cast AND a track is cast; play/pause/stop target
+       the SPEAKER (POST /dl/cast/command), not the browser audio. The name
+       is tappable to change the device. -->
+  <div id="cast-bar" class="cast-bar hidden">
+    <span class="cb-ic" title="Google Home">📡</span>
+    <button id="cast-bar-name" class="cb-name" title="Gerät ändern">…</button>
+    <span id="cast-bar-track" class="cb-track muted"></span>
+    <span class="cb-actions">
+      <button id="cast-bar-play" class="cb-btn" title="Pausieren">❚❚</button>
+      <button id="cast-bar-stop" class="cb-btn" title="Stopp">⏹</button>
+    </span>
+  </div>
 
-<!-- PLAYER — on phones: tap the title for the full-screen view -->
-<div id="player" class="player hidden">
+  <!-- NAV SHEET — the ☰ bottom sheet with the main nav (Feature B, the
+       bible-app pattern): 3-column icon+label grid + the account row.
+       Replaces the old desktop sidebar + mobile bottom nav at every width. -->
+  <div id="nav-sheet" class="sheet hidden">
+    <div class="sheet-backdrop" data-close></div>
+    <div class="sheet-panel">
+      <div class="sheet-head">
+        <span>Menü</span>
+        <button class="ghost" data-close>✕</button>
+      </div>
+      <div class="nav-grid">
+        <button data-view="home" class="nav-item"><span class="nav-ic">♫</span><span class="nav-label">Medien</span></button>
+        <button data-view="search" class="nav-item"><span class="nav-ic">⌕</span><span class="nav-label">Suche</span></button>
+        <button data-view="playlists" class="nav-item"><span class="nav-ic">≡</span><span class="nav-label">Playlists <span id="pl-count" class="count hidden">0</span></span></button>
+        <button data-view="ask" class="nav-item"><span class="nav-ic">✦</span><span class="nav-label">Fragen</span></button>
+        <button data-view="tools" class="nav-item"><span class="nav-ic">⚒</span><span class="nav-label">Werkzeuge <span id="tools-count" class="count hidden">0</span></span></button>
+        <button data-view="admin" class="nav-item hidden" id="nav-admin-item"><span class="nav-ic">👥</span><span class="nav-label">Benutzer</span></button>
+      </div>
+      <div class="side-account nav-account">
+        <div class="avatar" id="acc-avatar">?</div>
+        <div class="acc-text">
+          <div class="acc-name" id="acc-name">…</div>
+          <div class="acc-sub muted" id="acc-sub"></div>
+        </div>
+        <div class="acc-actions">
+          <button id="acc-passkey" class="ghost hidden" title="Passkey registrieren (Fingerabdruck / Gesichtserkennung)">🔑</button>
+          <button id="acc-pw" class="ghost hidden" title="Passwort ändern">✎</button>
+          <button id="logout" class="ghost hidden" title="Abmelden">⏻</button>
+        </div>
+      </div>
+      <div class="nav-foot">
+        <span id="lib-total" class="muted"></span>
+        <span id="sync-badge" class="sync-badge hidden"></span>
+        <span id="cookie-badge" class="badge muted">YT-Sitzung: ?</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- PLAYER — on phones: tap the title for the full-screen view -->
+  <div id="player" class="player hidden">
   <button id="pp-expand" title="Größer anzeigen" class="pp-expand">⌃</button>
   <div class="player-art" id="player-art">♫</div>
   <div class="player-info" id="player-info" title="Tippen: große Ansicht">

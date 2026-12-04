@@ -220,6 +220,8 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   position: absolute;
   left: 0; right: 0; bottom: 0;
   max-height: 72vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -321,35 +323,60 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
 .browse .folder > summary:hover { background: var(--panel); }
 .browse .f1 > summary { background: var(--panel); }
 
-/* track rows (browse, search, playlists) */
-.t-row {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 2fr) minmax(0, 1.6fr) 64px auto;
-  gap: 10px;
-  align-items: center;
-  padding: 6px 10px 6px 20px;
-  border-radius: 8px;
+/* track rows (browse, search, playlists) — phone-first: a stacked card is
+   the base (every action gets a real thumb size); the compact grid is a
+   desktop nicety. .pl-row (playlist/recent/offline rows) shares the layout. */
+.t-row, .pl-row {
+  display: block;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 4px;
 }
-.t-row:hover { background: var(--panel); }
-.t-row.pl-row { grid-template-columns: 34px minmax(0, 2fr) minmax(0, 1.6fr) 64px auto; }
-.t-row.missing { opacity: 0.5; }
-.t-no { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
-.t-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.t-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.t-dur { color: var(--muted); font-variant-numeric: tabular-nums; }
-.t-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.t-row:hover, .pl-row:hover { background: var(--panel); }
+.t-row.missing, .pl-row.missing { opacity: 0.5; }
+.t-no { color: var(--muted); font-variant-numeric: tabular-nums; display: inline-block; margin-right: 8px; }
+.t-title { display: block; white-space: normal; font-size: 15px; margin: 2px 0 4px; }
+.t-meta { display: inline; font-size: 12px; margin-bottom: 6px; white-space: normal; }
+.t-dur { color: var(--muted); font-variant-numeric: tabular-nums; display: inline-block; margin-left: 8px; }
+.t-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-start;
+  margin-top: 6px;
+}
 .act {
   background: none;
   border: 1px solid var(--line);
   color: var(--text);
-  border-radius: 6px;
-  padding: 3px 9px;
+  border-radius: 8px;
+  padding: 7px 12px;
+  min-height: 38px;
   cursor: pointer;
   font-size: 13px;
 }
 .act:hover { filter: brightness(1.3); }
 .act.danger { color: var(--err); }
-.pl-select { max-width: 150px; padding: 3px 6px; font-size: 13px; }
+.pl-select { min-height: 40px; flex: 1; max-width: 100%; font-size: 14px; }
+@media (min-width: 721px) {
+  .t-row, .pl-row {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 2fr) minmax(0, 1.6fr) 64px auto;
+    gap: 10px;
+    align-items: center;
+    padding: 6px 10px 6px 20px;
+    border-bottom: none;
+    border-radius: 8px;
+  }
+  .t-no { display: block; margin-right: 0; text-align: right; }
+  .t-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; margin: 0; }
+  .t-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin-bottom: 0; }
+  .t-dur { display: block; margin-left: 0; }
+  .t-actions { flex-wrap: nowrap; gap: 6px; justify-content: flex-end; margin-top: 0; }
+  .act { min-height: 0; padding: 3px 9px; border-radius: 6px; }
+  .pl-select { min-height: 0; flex: none; max-width: 150px; padding: 3px 6px; font-size: 13px; }
+}
 
 /* playlists */
 .pl-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }
@@ -410,8 +437,6 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
 #pp-close { width: auto; padding: 4px 10px; }
 
 @media (max-width: 720px) {
-  .t-row { grid-template-columns: 28px minmax(0, 1fr) auto; }
-  .t-meta, .t-dur { display: none; }
   .player-info { max-width: 40vw; }
 }
 
@@ -436,39 +461,6 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   header { flex-wrap: wrap; gap: 6px; }
   .status { width: 100%; justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
   .badge { padding: 4px 10px; }
-
-  /* rows (tracks / playlists / recent / dupes): stacked card layout so
-     every action button gets a real thumb size */
-  .t-row, .pl-row {
-    display: block;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--line);
-    border-radius: 4px;
-  }
-  .t-row .t-no, .pl-row .t-no { display: inline-block; margin-right: 8px; }
-  .t-row .t-title, .pl-row .t-title {
-    display: block;
-    white-space: normal;
-    font-size: 15px;
-    margin: 2px 0 4px;
-  }
-  /* meta + duration share one line (less vertical waste per track) */
-  .t-row .t-meta, .pl-row .t-meta { display: inline; font-size: 12px; margin-bottom: 6px; white-space: normal; }
-  .t-row .t-dur, .pl-row .t-dur { display: inline-block; margin-left: 8px; }
-  .t-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    justify-content: flex-start;
-    margin-top: 6px;
-  }
-  .act {
-    min-height: 38px;
-    padding: 7px 12px;
-    font-size: 13px;
-    border-radius: 8px;
-  }
-  .pl-select { min-height: 40px; flex: 1; max-width: 100%; font-size: 14px; }
 
   /* album head: one HORIZONTAL action row — the compact buttons fit on a
      line; the grid's orphaned header cells disappear */
@@ -521,129 +513,19 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   }
 }
 
-/* ── smartphone shell: bottom nav + more-sheet + full player ─────────────
-   <= 720px the top .tabs row hides; the fixed bottom bar carries the five
-   primary actions, "Mehr" opens the secondary sheet. Safe-area aware
-   (viewport-fit=cover). */
-
-.bottom-nav, .more-sheet { display: none; }
+/* ── smartphone shell: full player + stacked queue ───────────────────────
+   The nav lives in the ☰ bottom sheet (no fixed bottom bar). Safe-area
+   aware (viewport-fit=cover). */
 
 @media (max-width: 720px) {
-  :root { --nav-h: calc(56px + env(safe-area-inset-bottom)); }
-
-  .tabs { display: none; }
-  main { padding-bottom: calc(var(--nav-h) + 12px); }
-
   /* header: compact, brand stays, badges wrap under if needed */
   header { padding: 8px 12px; }
   .brand span { display: none; }
   .brand { font-size: 17px; }
 
-  .bottom-nav {
-    display: flex;
-    position: fixed;
-    left: 0; right: 0; bottom: 0;
-    z-index: 90;
-    background: var(--panel);
-    border-top: 1px solid var(--line);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .bottom-nav button {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: 8px 2px 6px;
-    background: none;
-    border: none;
-    color: var(--muted);
-    font-size: 11px;
-    position: relative;
-  }
-  .bottom-nav button .bn-ic { font-size: 19px; line-height: 1; }
-  .bottom-nav button.active { color: var(--text); }
-  .bottom-nav button.active .bn-ic { color: #7fb3e8; }
-  /* active-tab top indicator (bible MyBible pattern) */
-  .bottom-nav button.active::before {
-    content: "";
-    position: absolute;
-    top: 0; left: 25%; right: 25%;
-    height: 2px;
-    border-radius: 0 0 2px 2px;
-    background: #7fb3e8;
-  }
-  .bottom-nav .count {
-    position: absolute;
-    top: 4px; right: calc(50% - 18px);
-    background: #35577c;
-    color: #fff;
-    font-size: 10px;
-    min-width: 16px;
-    height: 16px;
-    border-radius: 8px;
-    padding: 0 4px;
-    line-height: 16px;
-    text-align: center;
-  }
-
-  /* "Mehr" sheet */
-  .more-sheet {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 120;
-  }
-  .more-backdrop {
-    position: absolute;
-    inset: 0;
-    background: rgb(0 0 0 / 0.5);
-  }
-  .more-panel {
-    position: absolute;
-    left: 0; right: 0; bottom: 0;
-    background: var(--panel);
-    border-top: 1px solid var(--line);
-    border-radius: 16px 16px 0 0;
-    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    box-shadow: 0 -12px 40px rgb(0 0 0 / 0.4);
-  }
-  .more-panel::before {
-    content: "";
-    display: block;
-    width: 40px; height: 4px;
-    border-radius: 2px;
-    background: var(--line);
-    margin: 0 auto 8px;
-  }
-  .more-panel button {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    min-height: 56px;
-    padding: 10px 14px;
-    background: none;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    color: var(--text);
-    font-size: 15px;
-    text-align: left;
-  }
-  .more-panel button small { color: var(--muted); font-size: 12px; }
-  .more-panel button .count {
-    background: #35577c; color: #fff; font-size: 11px;
-    min-width: 18px; height: 18px; border-radius: 9px;
-    padding: 0 5px; line-height: 18px; text-align: center;
-  }
-
-  /* mini player: compact bar above the bottom nav */
+  /* mini player: compact bar at the bottom */
   .player {
-    left: 0; right: 0; bottom: var(--nav-h);
+    left: 0; right: 0; bottom: 0;
     flex-wrap: nowrap;
     gap: 10px;
     padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px) * 0);
@@ -759,8 +641,7 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   }
 
   /* tactile feedback */
-  .pl-card:active, .bottom-nav button:active, .more-panel button:active,
-  .browse summary:active, .tabs button:active { opacity: 0.65; }
+  .pl-card:active, .nav-item:active, .browse summary:active { opacity: 0.65; }
 
   /* login: full-viewport centered */
   .login { min-height: 100dvh; align-items: center; }
@@ -843,15 +724,17 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   letter-spacing: 0.3px;
 }
 
-/* ══ new shell (v2): sidebar + topbar + card views ══════════════════════ */
-.app { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 100vh; }
+/* ══ shell (v3): phone-first, single column; the nav lives in the ☰
+    bottom sheet at every width (no permanent sidebar). The right rail
+    re-appears as a second column on wide desktops. ═════════════════════ */
+.app { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 100vh; }
 
 /* right rail (ADR 0168 `layout: app` window model): the persistent
    "Now Playing" + queue column on wide desktops — hidden below 1280px
    (the mobile full player / compact bar already cover the player state) */
 .rail { display: none; }
 @media (min-width: 1280px) {
-  .app { grid-template-columns: 216px minmax(0, 1fr) 340px; }
+  .app { grid-template-columns: minmax(0, 1fr) 340px; }
   .rail {
     display: flex;
     flex-direction: column;
@@ -900,61 +783,47 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .rail-empty { color: var(--muted); font-size: 12.5px; padding: 4px 8px; }
 }
 
-.sidebar {
-  background: var(--panel);
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  padding: 14px 10px;
-  position: sticky;
-  top: 0;
-  height: 100vh;
-}
-.sidebar .brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 18px;
-  font-weight: 700;
-  padding: 6px 10px 16px;
-}
 .brand-name { letter-spacing: 0.3px; }
-.side-nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
-.side-nav button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  text-align: left;
+/* the ☰ menu trigger (the bible topbar-menu pattern) + the topbar brand —
+   the nav now lives in the ☰ bottom sheet, so the topbar carries the brand */
+.topbar-menu {
+  flex: none;
   background: none;
-  border: 0;
-  color: var(--muted);
-  font-size: 14.5px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 8px;
+  width: 40px;
+  height: 40px;
+  font-size: 18px;
+  line-height: 1;
   cursor: pointer;
+  padding: 0;
 }
-.side-nav button:hover { background: var(--panel2); color: var(--text); }
-.side-nav button.active { background: var(--panel2); color: var(--text); font-weight: 600; }
-.sv-ic { width: 20px; text-align: center; font-size: 15px; }
-.side-foot { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
-.side-foot .status { flex-wrap: wrap; }
+.topbar-menu:hover { border-color: var(--accent); color: var(--accent); }
+.topbar-brand { flex: none; font-size: 17px; font-weight: 700; }
+.topbar-brand .brand-name { color: var(--text); font-weight: 700; }
 
 .main { display: flex; flex-direction: column; min-width: 0; }
+/* phone-first: compact base that fits 390px (☰ + brand + search); the
+   build badge + reload (topbar-status) are desktop-only */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 20;
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(8px);
-  padding: 12px 22px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
 }
 .searchbox { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.topbar-status { display: flex; align-items: center; gap: 8px; flex: none; }
+.topbar-status { display: none; align-items: center; gap: 8px; flex: none; }
+@media (min-width: 721px) {
+  .topbar { padding: 12px 22px; gap: 14px; }
+  .topbar-status { display: flex; }
+}
 .build-badge {
   color: var(--muted);
   font-size: 11px;
@@ -990,8 +859,12 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
 .searchbox input:focus { border-color: var(--accent); }
 .sb-modes { flex: none; }
 
-.view { display: none; padding: 20px 22px 90px; flex: 1; }
+/* phone-first: compact base padding; desktop gets the wider gutters */
+.view { display: none; padding: 12px 12px 96px; flex: 1; }
 .view.active { display: block; }
+@media (min-width: 721px) {
+  .view { padding: 20px 22px 96px; }
+}
 
 /* home */
 .home-hero .hero-greet { padding: 18px 4px 10px; }
@@ -1226,15 +1099,10 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
 
 /* ══ mobile (<= 720px) ══════════════════════════════════════════════════ */
 @media (max-width: 720px) {
-  .app { grid-template-columns: 1fr; }
-  .sidebar { display: none; }
-  .view { padding: 12px 12px 84px; }
-  .topbar { padding: 8px 12px; gap: 8px; }
-  .build-badge .bb-full { display: none; }
-  .build-badge .bb-short { display: inline; }
   .searchbox select { display: none; }
   .searchbox .sb-modes { flex: none; }
-  .sb-modes button { padding: 6px 9px; font-size: 12px; }
+  .sb-modes button { padding: 5px 7px; font-size: 11px; }
+  .searchbox .sb-ic { display: none; }
   .row-cards { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
   .card-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
   #album-hero { flex-direction: column; align-items: flex-start; gap: 12px; }
@@ -1243,13 +1111,9 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .en-row { grid-template-columns: 52px minmax(0, 1fr) auto; }
   .en-art { width: 52px; height: 52px; }
   .card-play { opacity: 1; transform: none; } /* no hover on touch */
-  /* mobile bottom nav */
-  #bottom-nav { display: flex; }
+  .card-cast { opacity: 1; transform: none; } /* no hover on touch */
   /* mobile search mode fallback: a small seg above the results */
   #view-search { padding-top: 12px; }
-}
-@media (min-width: 721px) {
-  #bottom-nav { display: none; }
 }
 
 /* account block in the sidebar footer (clear who is logged in) */
@@ -1420,3 +1284,166 @@ body.offline-mode .searchbox input { border-color: #7a5f22; }
   border-radius: 999px; background: var(--panel2); border: 1px solid var(--warn);
   color: var(--warn); font-size: 12px;
 }
+
+/* ══ nav sheet (the ☰ bottom sheet, the bible-app pattern) ══════════════
+   Reuses the .sheet/.sheet-panel/.sheet-head primitives; the nav is a
+   3-column icon+label grid + the account row + a status footer. */
+.nav-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 6px;
+  min-height: 76px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text);
+  text-align: center;
+  line-height: 1.2;
+}
+.nav-item:hover { border-color: var(--accent); }
+.nav-item.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel2));
+}
+.nav-ic { font-size: 20px; line-height: 1; }
+.nav-label { display: inline-flex; align-items: center; gap: 4px; }
+.nav-label .count { margin-left: 0; }
+.nav-account { margin: 4px 0 12px; }
+.nav-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.nav-foot .badge { align-self: flex-start; }
+
+/* ══ cast (Feature A) ═══════════════════════════════════════════════════
+   The 📡 buttons are hidden unless the user may cast (body.can-cast, set
+   from /dl/me). The persistent #cast-bar sits directly above the player
+   (bottom: var(--player-h), kept in sync by syncPlayerH in app.js). */
+.cast-btn { display: none; }
+body.can-cast .cast-btn { display: flex; align-items: center; justify-content: center; }
+
+.cast-bar {
+  position: fixed;
+  left: 0; right: 0;
+  bottom: var(--player-h, 0px);
+  z-index: 89;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding: 6px 12px;
+  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.35);
+}
+.cb-ic { font-size: 16px; flex: none; color: var(--accent); }
+.cb-name {
+  flex: none;
+  max-width: 40vw;
+  background: none;
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 13px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cb-name:hover { border-color: var(--accent); color: var(--accent); }
+.cb-track {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cb-actions { display: flex; gap: 6px; flex: none; }
+.cb-btn {
+  width: 38px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0;
+}
+.cb-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* the 📡 cast button on cards (bottom-left, the play FAB is bottom-right) */
+.card-cast {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--panel2);
+  color: var(--text);
+  font-size: 15px;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.12s, transform 0.12s;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.card:hover .card-cast { opacity: 1; transform: none; }
+.card-cast:hover { border-color: var(--accent); color: var(--accent); }
+
+/* the 📡 cast button on playlist cards */
+.pl-card-cast {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: rgb(255 255 255 / 0.04);
+  color: var(--text);
+  font-size: 18px;
+  cursor: pointer;
+}
+.pl-card-cast:hover { border-color: var(--accent); color: var(--accent); }
+@media (min-width: 721px) {
+  .pl-card-cast { width: 38px; height: 38px; font-size: 16px; }
+}
+
+/* ══ admin (user management, /api/admin/* — admin-only) ══════════════════
+   The create form is a wrapping flex row (stacks on phones); the user list
+   reuses the phone-first .pl-row layout, with the role select + enabled
+   toggle + action buttons in the .t-actions (which wraps on small screens). */
+.admin-create-wrap { margin: 14px 0; }
+.admin-create-wrap h3 { margin: 0 0 8px; font-size: 15px; }
+.admin-create { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.admin-create input, .admin-create select { flex: 1 1 160px; min-width: 0; min-height: 42px; }
+.admin-create button { flex: 0 0 auto; min-height: 42px; }
+.admin-user-row .admin-role {
+  max-width: 150px;
+  min-height: 38px;
+  padding: 4px 8px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.admin-enabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.admin-enabled input { width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent); }
