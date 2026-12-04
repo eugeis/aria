@@ -526,13 +526,15 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .brand span { display: none; }
   .brand { font-size: 17px; }
 
-  /* mini player: two rows — track info on top, a full-width transport row
-     below so all six controls get big thumb targets (≥ 52px) at 390px */
+  /* mini player: two rows — track info on top, a transport row below.
+     The right padding reserves the bottom-right corner, where the phone
+     browser's own floating assistant bubble sits, so the transport controls
+     never end up underneath it. */
   .player {
     left: 0; right: 0; bottom: 0;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 6px 10px;
+    padding: 6px 72px 6px 10px;
     border-radius: 0;
     border-top: 1px solid var(--line);
     box-shadow: 0 -6px 24px rgb(0 0 0 / 0.35);
@@ -540,8 +542,8 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .pp-expand { display: block; }
   .player-info { flex: 1 1 auto; min-width: 0; cursor: pointer; }
   .player-controls { order: 2; width: 100%; justify-content: space-evenly; gap: 0; margin-top: 2px; }
-  .player-controls button { width: 52px; height: 52px; font-size: 18px; }
-  .player:not(.full) #pp-play { width: 64px; font-size: 20px; }
+  .player-controls button { width: 44px; height: 44px; font-size: 16px; }
+  .player:not(.full) #pp-play { width: 52px; font-size: 18px; }
   .player-progress {
     order: 1;
     position: absolute;
