@@ -22,7 +22,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
-use crate::proto::{self, AuthReply, CastMessage, DST_RECEIVER0, NS_DEVICEAUTH, SRC_SENDER0};
+use crate::proto::{self, AuthReply, CastMessage, DST_RECEIVER0, NS_DEVICEAUTH};
 use crate::CastError;
 
 /// SNI placeholder for the cast socket: the receiver serves a self-signed
@@ -117,11 +117,10 @@ pub(crate) struct Channel {
 }
 
 impl Channel {
-    /// Connect (TCP + TLS 1.2) and run the device-auth handshake. The receiver
-    /// proves itself by signing our nonce; we check the nonce echo (full
-    /// cert-chain verification against Google's cast roots is intentionally
-    /// skipped for a LAN sender, matching pychromecast).
-    pub async fn connect(addr: SocketAddr) -> Result<Self, CastError> {
+    /// TCP + TLS 1.2 only (no device-auth). The receiver serves a self-signed
+    /// per-device cert that is not verified (NoVerify); the device-auth
+    /// exchange is the genuine-device check.
+    pub(crate) async fn tls_connect(addr: SocketAddr) -> Result<Self, CastError> {
         let tcp = TcpStream::connect(addr)
             .await
             .map_err(|e| CastError::Connect(format!("{addr}: {e}")))?;
@@ -141,32 +140,29 @@ impl Channel {
             .await
             .map_err(|e| CastError::Connect(format!("tls handshake: {e}")))?;
 
-        let mut ch = Self {
+        Ok(Self {
             io: Io::Tls(Box::new(tls)),
             buf: Vec::new(),
-        };
-        ch.device_auth().await?;
-        Ok(ch)
+        })
     }
 
-    /// Test-only: plain TCP, same protocol framing, no TLS.
+    /// Test-only: plain TCP, same protocol framing, no TLS, no device-auth.
     #[cfg(test)]
-    pub async fn connect_raw(addr: SocketAddr) -> Result<Self, CastError> {
+    pub(crate) async fn raw_connect(addr: SocketAddr) -> Result<Self, CastError> {
         let tcp = TcpStream::connect(addr)
             .await
             .map_err(|e| CastError::Connect(format!("{addr}: {e}")))?;
-        let mut ch = Self {
+        Ok(Self {
             io: Io::Raw(tcp),
             buf: Vec::new(),
-        };
-        ch.device_auth().await?;
-        Ok(ch)
+        })
     }
 
-    async fn device_auth(&mut self) -> Result<(), CastError> {
+    /// Run the device-auth handshake, presenting `source_id` as the sender.
+    pub(crate) async fn device_auth(&mut self, source_id: &str) -> Result<(), CastError> {
         let nonce: [u8; 16] = rand::random();
         let challenge = proto::auth_challenge(&nonce);
-        let msg = CastMessage::binary(SRC_SENDER0, DST_RECEIVER0, NS_DEVICEAUTH, &challenge);
+        let msg = CastMessage::binary(source_id, DST_RECEIVER0, NS_DEVICEAUTH, &challenge);
         self.send(&msg).await?;
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);

@@ -6,6 +6,14 @@ license.workspace = true
 description = "Google Cast sender: mDNS discovery + the Cast v2 channel protocol (TLS 1.2, protobuf CastMessage framing, device-auth handshake) as spoken by current Google devices."
 rust-version.workspace = true
 
+[features]
+# Protocol-debugging helpers (raw device-auth dump). Not built into the adapter.
+diag = []
+
+[[example]]
+name = "cast_diag"
+required-features = ["diag"]
+
 [dependencies]
 tokio = { version = "1", features = ["rt", "time", "net", "macros", "sync", "io-util"] }
 # Cast receivers terminate TLS with a self-signed per-device cert; the

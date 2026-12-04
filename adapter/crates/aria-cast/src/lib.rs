@@ -15,7 +15,7 @@ use rand::Rng;
 use serde_json::{json, Value};
 use thiserror::Error;
 
-use crate::proto::{CastMessage, NS_CONNECTION, NS_MEDIA, NS_RECEIVER};
+use crate::proto::CastMessage;
 
 /// The TCP port every Google device uses for the cast channel. (The
 /// `_googlezone` SRV port is a different service — zone presence, not cast.)
@@ -29,9 +29,6 @@ const SERVICE_TYPES: [&str; 3] = [
     "_google-cast._tcp",
     "_googlezone._tcp",
 ];
-
-/// The receiver app that plays audio (what Google Home speakers run).
-const APP_MEDIA: &str = "DefaultMediaReceiver";
 
 #[derive(Debug, Error)]
 pub enum CastError {
@@ -180,26 +177,58 @@ pub struct CastSession {
     ch: channel::Channel,
     source_id: String,
     req: u64,
+    transport_id: Option<String>,
+}
+
+/// The virtual-connection `CONNECT` payload a sender must open before
+/// exchanging receiver/media messages. `conn_type` 0 = strong (the platform
+/// `receiver-0`), 2 = invisible (an app transport). Fields match chromium's
+/// CreateVirtualConnectionRequest.
+fn virtual_connect_payload(conn_type: u32) -> Value {
+    json!({
+        "type": "CONNECT",
+        "userAgent": "Aria/1.0 (X11; Linux x86_64)",
+        "connType": conn_type,
+        "origin": {},
+        "senderInfo": {
+            "sdkType": 2,
+            "version": "1.0",
+            "browserVersion": "1.0",
+            "platform": 6,
+            "connectionType": 1,
+            "systemVersion": "X11; Linux x86_64"
+        }
+    })
 }
 
 impl CastSession {
     pub async fn connect(addr: SocketAddr) -> Result<Self, CastError> {
-        let ch = channel::Channel::connect(addr).await?;
-        Ok(Self {
+        let source_id = random_id();
+        let mut ch = channel::Channel::tls_connect(addr).await?;
+        ch.device_auth(&source_id).await?;
+        let mut s = Self {
             ch,
-            source_id: random_id(),
+            source_id,
             req: 0,
-        })
+            transport_id: None,
+        };
+        s.virtual_connect(proto::DST_RECEIVER0, 0).await?;
+        Ok(s)
     }
 
     #[cfg(test)]
     pub(crate) async fn connect_raw(addr: SocketAddr) -> Result<Self, CastError> {
-        let ch = channel::Channel::connect_raw(addr).await?;
-        Ok(Self {
+        let source_id = random_id();
+        let mut ch = channel::Channel::raw_connect(addr).await?;
+        ch.device_auth(&source_id).await?;
+        let mut s = Self {
             ch,
-            source_id: random_id(),
+            source_id,
             req: 0,
-        })
+            transport_id: None,
+        };
+        s.virtual_connect(proto::DST_RECEIVER0, 0).await?;
+        Ok(s)
     }
 
     /// Convenience: resolve a target and play in one call.
@@ -268,35 +297,153 @@ impl CastSession {
     }
 
     pub async fn pause(&mut self) -> Result<(), CastError> {
-        self.media_cmd("Pause").await
+        self.media_cmd("PAUSE").await
     }
 
     pub async fn resume(&mut self) -> Result<(), CastError> {
-        self.media_cmd("Play").await
+        self.media_cmd("PLAY").await
     }
 
     pub async fn stop(&mut self) -> Result<(), CastError> {
-        self.media_cmd("Stop").await
+        self.media_cmd("STOP").await
     }
 
-    async fn launch(&mut self) -> Result<(), CastError> {
-        self.request(
-            NS_RECEIVER,
-            "receiver",
-            &json!({
-                "type": "launch",
-                "applicationId": APP_MEDIA,
-                "launchWithMediaInfo": false,
-                "ignoreOffline": true,
-            }),
-            Duration::from_secs(15),
-        )
-        .await?;
-        Ok(())
+    /// Open a virtual connection to `dest`. No reply is expected; a bad VC
+    /// surfaces as a CLOSE on the next request.
+    async fn virtual_connect(&mut self, dest: &str, conn_type: u32) -> Result<(), CastError> {
+        let p = virtual_connect_payload(conn_type);
+        self.ch
+            .send(&CastMessage::text(
+                &self.source_id,
+                dest,
+                proto::NS_CONNECTION,
+                &p.to_string(),
+            ))
+            .await
+    }
+
+    /// Read the next protocol message, answering heartbeat PINGs and
+    /// surfacing a receiver CLOSE as an error.
+    async fn recv(&mut self, deadline: tokio::time::Instant) -> Result<CastMessage, CastError> {
+        loop {
+            let m = self.ch.recv_by(deadline).await?;
+            if m.namespace == proto::NS_HEARTBEAT {
+                let v: Value = serde_json::from_slice(&m.payload).unwrap_or(Value::Null);
+                if v.get("type").and_then(|x| x.as_str()) == Some("PING") {
+                    self.ch
+                        .send(&CastMessage::text(
+                            &self.source_id,
+                            &m.source_id,
+                            proto::NS_HEARTBEAT,
+                            "{\"type\":\"PONG\"}",
+                        ))
+                        .await?;
+                }
+                continue;
+            }
+            if m.namespace == proto::NS_CONNECTION {
+                let v: Value = serde_json::from_slice(&m.payload).unwrap_or(Value::Null);
+                if v.get("type").and_then(|x| x.as_str()) == Some("CLOSE") {
+                    return Err(CastError::Protocol(
+                        "receiver closed the channel (tp.connection CLOSE)".into(),
+                    ));
+                }
+                continue;
+            }
+            return Ok(m);
+        }
+    }
+
+    /// Launch the media app (idempotent) and open its virtual connection.
+    /// Returns the app's transportId.
+    async fn launch(&mut self) -> Result<String, CastError> {
+        if let Some(tid) = self.transport_id.clone() {
+            return Ok(tid);
+        }
+        let id = self.next_id();
+        let mut p = json!({ "type": "LAUNCH", "appId": proto::APP_MEDIA });
+        p["requestId"] = json!(id);
+        self.ch
+            .send(&CastMessage::text(
+                &self.source_id,
+                proto::DST_RECEIVER0,
+                proto::NS_RECEIVER,
+                &p.to_string(),
+            ))
+            .await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let m = self.recv(deadline).await?;
+            if m.namespace != proto::NS_RECEIVER {
+                continue;
+            }
+            let v: Value = match serde_json::from_slice(&m.payload) {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            let rtype = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+            if rtype == "INVALID_REQUEST" || rtype == "LAUNCH_ERROR" || rtype.ends_with("Error") {
+                return Err(CastError::Protocol(format!("LAUNCH failed: {v:?}")));
+            }
+            if let Some(apps) = v
+                .get("status")
+                .and_then(|s| s.get("applications"))
+                .and_then(|a| a.as_array())
+            {
+                if let Some(a) = apps
+                    .iter()
+                    .find(|a| a.get("appId").and_then(|x| x.as_str()) == Some(proto::APP_MEDIA))
+                {
+                    if let Some(tid) = a.get("transportId").and_then(|x| x.as_str()) {
+                        let tid = tid.to_string();
+                        self.virtual_connect(&tid, 2).await?;
+                        self.transport_id = Some(tid.clone());
+                        return Ok(tid);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Find the running media app's transportId (for pause/resume/stop on a
+    /// fresh session) and open its virtual connection.
+    async fn ensure_transport(&mut self) -> Result<String, CastError> {
+        if let Some(tid) = self.transport_id.clone() {
+            return Ok(tid);
+        }
+        let v = self
+            .request(
+                proto::NS_RECEIVER,
+                proto::DST_RECEIVER0,
+                &json!({ "type": "GET_STATUS" }),
+                Duration::from_secs(6),
+            )
+            .await?;
+        if let Some(apps) = v
+            .get("status")
+            .and_then(|s| s.get("applications"))
+            .and_then(|a| a.as_array())
+        {
+            if let Some(a) = apps
+                .iter()
+                .find(|a| a.get("appId").and_then(|x| x.as_str()) == Some(proto::APP_MEDIA))
+            {
+                if let Some(tid) = a.get("transportId").and_then(|x| x.as_str()) {
+                    let tid = tid.to_string();
+                    self.virtual_connect(&tid, 2).await?;
+                    self.transport_id = Some(tid.clone());
+                    return Ok(tid);
+                }
+            }
+        }
+        Err(CastError::NotFound(
+            "no media app is running on the speaker (play something first)".into(),
+        ))
     }
 
     async fn media_cmd(&mut self, t: &str) -> Result<(), CastError> {
-        self.request(NS_MEDIA, "media", &json!({ "type": t }), Duration::from_secs(6))
+        let tid = self.ensure_transport().await?;
+        self.request(proto::NS_MEDIA, &tid, &json!({ "type": t }), Duration::from_secs(6))
             .await?;
         Ok(())
     }
@@ -308,11 +455,15 @@ impl CastSession {
         stream_type: &str,
         metadata: &Value,
     ) -> Result<(), CastError> {
+        let tid = self
+            .transport_id
+            .clone()
+            .ok_or_else(|| CastError::Protocol("no transport id (launch before load)".into()))?;
         self.request(
-            NS_MEDIA,
-            "media",
+            proto::NS_MEDIA,
+            &tid,
             &json!({
-                "type": "Load",
+                "type": "LOAD",
                 "media": {
                     "contentId": url,
                     "streamType": stream_type,
@@ -327,9 +478,8 @@ impl CastSession {
         Ok(())
     }
 
-    /// Send a JSON request on `ns`/`dest` and wait for the reply matching its
-    /// requestId. A `tp.connection` CLOSE from the receiver is reported as a
-    /// protocol error (the device declined the sender/session).
+    /// Send a JSON request to `dest` on `ns` and wait for the reply matching
+    /// its requestId.
     async fn request(
         &mut self,
         ns: &str,
@@ -345,17 +495,7 @@ impl CastSession {
             .await?;
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
-            let m = self.ch.recv_by(deadline).await?;
-            if m.namespace == NS_CONNECTION {
-                let v: Value = serde_json::from_slice(&m.payload).unwrap_or(Value::Null);
-                if v.get("type").and_then(|x| x.as_str()) == Some("CLOSE") {
-                    return Err(CastError::Protocol(
-                        "receiver closed the channel (tp.connection CLOSE) — the device did not accept this sender"
-                            .into(),
-                    ));
-                }
-                continue;
-            }
+            let m = self.recv(deadline).await?;
             if m.namespace != ns {
                 continue;
             }
@@ -365,8 +505,7 @@ impl CastSession {
                 continue;
             }
             let rtype = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
-            let status = v.get("status").and_then(|x| x.as_str()).unwrap_or("");
-            if rtype.ends_with("Error") || status == "error" {
+            if rtype == "INVALID_REQUEST" || rtype.ends_with("Error") {
                 return Err(CastError::Protocol(format!("request {id} failed: {v:?}")));
             }
             return Ok(v);
@@ -393,6 +532,205 @@ fn random_id() -> String {
     s
 }
 
+/// Protocol debugging against a live device (built with `--features diag`
+/// only). Tests whether establishing the virtual connection — a `CONNECT` on
+/// `tp.connection` to `receiver-0` — before GetStatus avoids the receiver's
+/// `CLOSE`.
+#[cfg(feature = "diag")]
+pub mod diag {
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    use serde_json::{json, Value};
+
+    use crate::channel;
+    use crate::proto::{self, CastMessage, DST_RECEIVER0, NS_CONNECTION, NS_DEVICEAUTH, NS_RECEIVER};
+
+    const SENDER: &str = "sender-0";
+
+    async fn pong(ch: &mut channel::Channel, src: &str) {
+        let _ = ch
+            .send(&CastMessage::text(
+                SENDER,
+                src,
+                proto::NS_HEARTBEAT,
+                "{\"type\":\"PONG\"}",
+            ))
+            .await;
+    }
+
+    fn connect_payload(conn_type: u32) -> String {
+        json!({
+            "type": "CONNECT",
+            "userAgent": "Aria/1.0 (X11; Linux x86_64)",
+            "connType": conn_type,
+            "origin": {},
+            "senderInfo": {
+                "sdkType": 2,
+                "version": "1.0",
+                "browserVersion": "1.0",
+                "platform": 6,
+                "connectionType": 1,
+                "systemVersion": "X11; Linux x86_64"
+            }
+        })
+        .to_string()
+    }
+
+    async fn do_auth(ch: &mut channel::Channel, out: &mut String) {
+        let nonce: [u8; 16] = rand::random();
+        let msg = CastMessage::binary(SENDER, DST_RECEIVER0, NS_DEVICEAUTH, &proto::auth_challenge(&nonce));
+        if let Err(e) = ch.send(&msg).await {
+            out.push_str(&format!("  send auth failed: {e}\n"));
+            return;
+        }
+        let dl = tokio::time::Instant::now() + Duration::from_secs(8);
+        match ch.recv_by(dl).await {
+            Ok(m) => {
+                out.push_str(&format!(
+                    "  auth: ns={} src={} len={}\n",
+                    m.namespace,
+                    m.source_id,
+                    m.payload.len()
+                ));
+                if m.namespace == NS_DEVICEAUTH {
+                    if let Ok(fields) = proto::inspect(&m.payload) {
+                        out.push_str("  auth fields: ");
+                        for (n, len, _vi) in fields {
+                            out.push_str(&format!("f{n}(len={len}) "));
+                        }
+                        out.push('\n');
+                    }
+                }
+            }
+            Err(e) => out.push_str(&format!("  auth recv: {e}\n")),
+        }
+    }
+
+    /// Full play flow against a live device: auth + VC(platform) + LAUNCH +
+    /// (wait for transportId) + VC(app) + LOAD. Prints every reply so the
+    /// device's exact behaviour is visible.
+    pub async fn diagnose_play(addr: SocketAddr) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("##### play {addr} #####\n"));
+        let mut ch = match channel::Channel::tls_connect(addr).await {
+            Ok(c) => c,
+            Err(e) => return format!("tls_connect failed: {e}\n"),
+        };
+        out.push_str("[1] device-auth\n");
+        do_auth(&mut ch, &mut out).await;
+        out.push_str("[2] VC -> receiver-0 (connType 0)\n");
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_CONNECTION, &connect_payload(0)))
+            .await
+        {
+            return out + &format!("  send VC failed: {e}\n");
+        }
+        out.push_str(&format!("[3] LAUNCH {}\n", proto::APP_MEDIA));
+        let launch = json!({ "requestId": 10, "type": "LAUNCH", "appId": proto::APP_MEDIA }).to_string();
+        if let Err(e) = ch.send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_RECEIVER, &launch)).await {
+            return out + &format!("  send LAUNCH failed: {e}\n");
+        }
+        out.push_str("[4] wait for RECEIVER_STATUS with transportId\n");
+        let mut transport_id = String::new();
+        let dl = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match ch.recv_by(dl).await {
+                Ok(m) => {
+                    out.push_str(&format!(
+                        "  -> ns={} text={}\n",
+                        m.namespace,
+                        String::from_utf8_lossy(&m.payload)
+                    ));
+                    if m.namespace == proto::NS_HEARTBEAT {
+                        pong(&mut ch, &m.source_id).await;
+                        continue;
+                    }
+                    if m.namespace == NS_RECEIVER {
+                        if let Ok(v) = serde_json::from_slice::<Value>(&m.payload) {
+                            if let Some(apps) = v["status"]["applications"].as_array() {
+                                if let Some(a) = apps
+                                    .iter()
+                                    .find(|a| a["appId"].as_str() == Some(proto::APP_MEDIA))
+                                {
+                                    if let Some(tid) = a["transportId"].as_str() {
+                                        transport_id = tid.to_string();
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    out.push_str(&format!("  recv: {e}\n"));
+                    break;
+                }
+            }
+        }
+        out.push_str(&format!("[5] transport_id={transport_id}\n"));
+        if transport_id.is_empty() {
+            return out;
+        }
+        out.push_str("[6] VC -> transportId (connType 2)\n");
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, &transport_id, NS_CONNECTION, &connect_payload(2)))
+            .await
+        {
+            return out + &format!("  send VC(app) failed: {e}\n");
+        }
+        out.push_str("[7] LOAD (dummy stream url)\n");
+        let load = json!({
+            "requestId": 11,
+            "type": "LOAD",
+            "media": {
+                "contentId": "http://192.168.11.63:31890/stream/DIAG",
+                "streamType": "BUFFERED",
+                "contentType": "audio/mpeg",
+                "metadata": { "metadataType": 2, "title": "diag" }
+            },
+            "autoplay": true
+        })
+        .to_string();
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, &transport_id, crate::proto::NS_MEDIA, &load))
+            .await
+        {
+            return out + &format!("  send LOAD failed: {e}\n");
+        }
+        out.push_str("[8] media responses\n");
+        let dl = tokio::time::Instant::now() + Duration::from_secs(8);
+        for _ in 0..4 {
+            match ch.recv_by(dl).await {
+                Ok(m) => {
+                    out.push_str(&format!(
+                        "  -> ns={} src={} text={}\n",
+                        m.namespace,
+                        m.source_id,
+                        String::from_utf8_lossy(&m.payload)
+                    ));
+                    if m.namespace == crate::proto::NS_HEARTBEAT {
+                        pong(&mut ch, &m.source_id).await;
+                        continue;
+                    }
+                    if m.namespace == crate::proto::NS_MEDIA || m.namespace == NS_CONNECTION {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    out.push_str(&format!("  recv: {e}\n"));
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    pub async fn diagnose(addr: SocketAddr) -> String {
+        diagnose_play(addr).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,11 +753,13 @@ mod tests {
         assert_eq!(id.chars().filter(|c| *c == '-').count(), 4);
     }
 
+    const TRANSPORT: &str = "mock-transport";
+
     /// Mock receiver speaking the real channel protocol over plain TCP (only
-    /// TLS is skipped): answers the device-auth challenge with a nonce-echo
-    /// response, then launch and media.Load. In `close_mode` it answers auth
-    /// but CLOSEs every following message — exactly what the 2026 speakers
-    /// do to senders they don't accept.
+    /// TLS is skipped). Answers device-auth, the virtual-connection CONNECT,
+    /// LAUNCH/GET_STATUS (with a running media app + transportId), media
+    /// LOAD/PAUSE/PLAY/STOP, and heartbeat PING. In `close_mode` it answers
+    /// auth but CLOSEs every following message — the 2026 speakers' refusal.
     async fn start_mock(
         close_mode: bool,
         tx: tokio::sync::mpsc::UnboundedSender<String>,
@@ -445,9 +785,6 @@ mod tests {
                     Ok(m) => m,
                     Err(_) => continue,
                 };
-                let reply = |src: &str, dst: &str, ns: &str, payload: &str| {
-                    proto::encode_frame(&proto::CastMessage::text(src, dst, ns, payload))
-                };
                 if msg.namespace == proto::NS_DEVICEAUTH {
                     let nonce = proto::parse_auth_challenge(&msg.payload).unwrap_or_default();
                     let dam = proto::mock_auth_response(&nonce);
@@ -462,46 +799,76 @@ mod tests {
                     }
                     continue;
                 }
+                if msg.namespace == proto::NS_HEARTBEAT {
+                    let v: Value = serde_json::from_slice(&msg.payload).unwrap_or(Value::Null);
+                    if v.get("type").and_then(|x| x.as_str()) == Some("PING") {
+                        let frame = proto::encode_frame(&proto::CastMessage::text(
+                            "receiver",
+                            &msg.source_id,
+                            proto::NS_HEARTBEAT,
+                            "{\"type\":\"PONG\"}",
+                        ));
+                        if tcp.write_all(&frame).await.is_err() {
+                            return;
+                        }
+                    }
+                    continue;
+                }
                 let v: Value = serde_json::from_slice(&msg.payload).unwrap_or(Value::Null);
                 let rid = v.get("requestId").and_then(|x| x.as_u64()).unwrap_or(0);
                 let rtype = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
                 if close_mode {
-                    let frame = reply(
+                    let frame = proto::encode_frame(&proto::CastMessage::text(
                         "receiver",
                         &msg.source_id,
                         proto::NS_CONNECTION,
                         "{\"type\":\"CLOSE\"}",
-                    );
+                    ));
                     if tcp.write_all(&frame).await.is_err() {
                         return;
                     }
                     continue;
                 }
+                let status_with_app = json!({
+                    "requestId": rid,
+                    "status": {
+                        "version": 2,
+                        "applications": [{
+                            "appId": proto::APP_MEDIA,
+                            "displayName": "Default Media Receiver",
+                            "transportId": TRANSPORT,
+                            "sessionId": TRANSPORT
+                        }],
+                        "volume": { "level": 0.6, "muted": false }
+                    },
+                    "type": "RECEIVER_STATUS"
+                })
+                .to_string();
                 let frame = match rtype {
-                    "launch" => reply(
-                        &msg.source_id,
+                    "CONNECT" => continue,
+                    "LAUNCH" | "GET_STATUS" => proto::encode_frame(&proto::CastMessage::text(
                         "receiver",
+                        &msg.source_id,
                         proto::NS_RECEIVER,
-                        &json!({ "requestId": rid, "status": "launched" }).to_string(),
-                    ),
-                    "Load" => {
+                        &status_with_app,
+                    )),
+                    "LOAD" => {
                         if let Some(url) = v["media"]["contentId"].as_str() {
                             let _ = tx.send(url.to_string());
                         }
-                        reply(
+                        proto::encode_frame(&proto::CastMessage::text(
+                            TRANSPORT,
                             &msg.source_id,
-                            "media",
                             proto::NS_MEDIA,
-                            &json!({ "requestId": rid, "status": "OK", "mediaStatus": [{ "playerState": "PLAYING" }] })
-                                .to_string(),
-                        )
+                            &json!({ "requestId": rid, "status": [{ "playerState": "PLAYING" }], "type": "MEDIA_STATUS" }).to_string(),
+                        ))
                     }
-                    "Pause" | "Play" | "Stop" => reply(
+                    "PAUSE" | "PLAY" | "STOP" => proto::encode_frame(&proto::CastMessage::text(
+                        TRANSPORT,
                         &msg.source_id,
-                        "media",
                         proto::NS_MEDIA,
-                        &json!({ "requestId": rid, "currentTime": 1.0 }).to_string(),
-                    ),
+                        &json!({ "requestId": rid, "status": [{ "playerState": "PAUSED" }], "type": "MEDIA_STATUS" }).to_string(),
+                    )),
                     _ => continue,
                 };
                 if tcp.write_all(&frame).await.is_err() {

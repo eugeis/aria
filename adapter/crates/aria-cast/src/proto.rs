@@ -12,6 +12,10 @@ pub const NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
 pub const NS_MEDIA: &str = "urn:x-cast:com.google.cast.media";
 pub const NS_DEVICEAUTH: &str = "urn:x-cast:com.google.cast.tp.deviceauth";
 pub const NS_CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
+pub const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
+pub const NS_MULTIZONE: &str = "urn:x-cast:com.google.cast.multizone";
+/// The Default Media Receiver app id (what plays audio on a Google speaker).
+pub const APP_MEDIA: &str = "CC1AD845";
 /// Platform ids for messages to/from the receiver platform.
 pub const SRC_SENDER0: &str = "sender-0";
 pub const DST_RECEIVER0: &str = "receiver-0";
@@ -294,6 +298,12 @@ pub(crate) fn mock_auth_response(nonce: &[u8]) -> Vec<u8> {
     let mut dam = Vec::new();
     bytes_field(&mut dam, 2, &resp);
     dam
+}
+
+/// (diag) Top-level fields of `buf` as (field_number, data_len, varint_value).
+#[cfg(feature = "diag")]
+pub(crate) fn inspect(buf: &[u8]) -> Result<Vec<(u32, usize, u64)>, ProtoError> {
+    Ok(walk(buf)?.into_iter().map(|f| (f.field, f.data.len(), f.vi)).collect())
 }
 
 #[cfg(test)]
