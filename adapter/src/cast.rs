@@ -179,13 +179,32 @@ async fn handle_cast(
             .into_response();
     }
     match cast_track(&state, body.track_id, body.device.as_deref()).await {
-        Ok(t) => Json(json!({
-            "ok": true,
-            "device": t.friendly,
-            "model": t.model,
-            "addr": t.addr.to_string(),
-        }))
-        .into_response(),
+        Ok(t) => {
+            // Record the cast play in the caller's personal recent list (the
+            // user realm) so the prev/next history also covers speaker
+            // playback, not just in-app streaming.
+            let lib = state.library.read().unwrap();
+            if let Some(tr) = lib.get(body.track_id) {
+                state.recent.record(
+                    &u.user_key(),
+                    crate::web::RecentItem {
+                        title: tr.title.clone(),
+                        artist: tr.artist.clone(),
+                        kind: "play".into(),
+                        track_id: Some(body.track_id),
+                        path: None,
+                        at: crate::web::fmt_time(std::time::SystemTime::now()),
+                    },
+                );
+            }
+            Json(json!({
+                "ok": true,
+                "device": t.friendly,
+                "model": t.model,
+                "addr": t.addr.to_string(),
+            }))
+            .into_response()
+        }
         Err(e) => Json(json!({ "ok": false, "error": e })).into_response(),
     }
 }

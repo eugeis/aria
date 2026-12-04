@@ -362,6 +362,52 @@ function stopAtEnd() {
 
 // manual = the user (or the OS transport) picked the direction; a manual
 // song change drops repeat-track → context (spotifast's rule).
+// prev/next are context-first, then history: when the current context is
+// exhausted they fall back to the caller's recent play history (per-user,
+// GET /dl/recent) so the player never dead-ends.
+function libTrack(id) {
+  return (
+    library?.collections?.flatMap((c) =>
+      c.artists.flatMap((a) => a.albums.flatMap((al) => al.tracks)),
+    )?.find((x) => x.id === id) || null
+  );
+}
+async function loadRecentHistory() {
+  try {
+    const r = await api("/dl/recent");
+    return (r.items || []).filter(
+      (e) => e.kind === "play" && e.track_id != null && libTrack(e.track_id),
+    );
+  } catch {
+    return [];
+  }
+}
+// Adopt the most recent played song not already in the current context.
+async function nextFromHistory() {
+  const hist = await loadRecentHistory();
+  if (!hist.length) return false;
+  const contextIds = new Set(player.context.map((t) => t.id));
+  const cur = player.context[player.idx];
+  const next = hist.find((e) => !contextIds.has(e.track_id) && e.track_id !== cur?.id);
+  if (!next) return false;
+  player.context = hist.map((e) => ({ id: e.track_id, title: e.title, artist: e.artist }));
+  player.idx = player.context.findIndex((t) => t.id === next.track_id);
+  player.order = null;
+  await playCurrent();
+  return true;
+}
+// The song played just before the current track in the recent history.
+async function prevFromHistory() {
+  const hist = await loadRecentHistory();
+  if (!hist.length) return false;
+  const cur = player.context[player.idx];
+  if (!cur) return false;
+  const i = hist.findIndex((e) => e.track_id === cur.id);
+  const prev = i >= 0 ? hist[i + 1] : hist.find((e) => e.track_id !== cur.id);
+  if (!prev) return false;
+  await playTrackId(prev.track_id);
+  return true;
+}
 function playerNext(manual = false) {
   const n = player.context.length;
   if (!n) return;
@@ -388,7 +434,9 @@ function playerNext(manual = false) {
       playCurrent();
       return;
     }
-    stopAtEnd();
+    nextFromHistory().then((ok) => {
+      if (!ok) stopAtEnd();
+    });
     return;
   }
   if (player.idx < n - 1) {
@@ -401,14 +449,27 @@ function playerNext(manual = false) {
     playCurrent();
     return;
   }
-  stopAtEnd();
+  // context exhausted: continue from the user's recent play history
+  nextFromHistory().then((ok) => {
+    if (!ok) stopAtEnd();
+  });
 }
 
 function playerPrev() {
   const a = player.audio;
-  // Restart when ≥ 3 s in (spotifast's RESTART_BEFORE_PREVIOUS), or at the
-  // very first track of the context.
-  if (a.currentTime >= 3 || player.idx === 0) {
+  // First track of the context: fall back to the song played just before it
+  // in the user's recent history (context-first, then history).
+  if (player.idx === 0) {
+    prevFromHistory().then((ok) => {
+      if (!ok) {
+        a.currentTime = 0;
+        if (a.paused) a.play();
+      }
+    });
+    return;
+  }
+  // Restart when ≥ 3 s in (spotifast's RESTART_BEFORE_PREVIOUS).
+  if (a.currentTime >= 3) {
     a.currentTime = 0;
     if (a.paused) a.play();
     return;
@@ -420,7 +481,7 @@ function playerPrev() {
       playCurrent();
       return;
     }
-  } else if (player.idx > 0) {
+  } else {
     player.idx -= 1;
     playCurrent();
     return;
@@ -498,11 +559,10 @@ $("pp-expand").addEventListener("click", (e) => {
 });
 $("player-info").addEventListener("click", () => $("player").classList.toggle("full"));
 $("pp-close").addEventListener("click", () => {
-  player.audio.pause();
-  player.audio.removeAttribute("src");
-  if (window.MosaicMediaSession) MosaicMediaSession.stopped();
+  // Collapse the full-screen player back to the persistent compact bar —
+  // keep the transport controls reachable (don't pause or hide the player).
   $("player").classList.remove("full");
-  $("player").classList.add("hidden");
+  syncPlayerH();
 });
 
 // ── Google Home cast (send a track to the speaker) ──────────────────────
@@ -535,16 +595,23 @@ function updateCastBtn() {
 }
 updateCastBtn();
 
-// Keep --player-h in sync so the cast bar sits directly above the player.
+// Keep --player-h in sync so the cast bar sits directly above the player,
+// and --bottom-stack-h (player + cast bar) so in-flow views (the ASK page)
+// can reserve that space and not run under the fixed bottom bars.
 function syncPlayerH() {
   const p = $("player");
   const ph = p && !p.classList.contains("hidden") ? p.offsetHeight : 0;
+  const cb = $("cast-bar");
+  const ch = cb && !cb.classList.contains("hidden") ? cb.offsetHeight : 0;
   document.documentElement.style.setProperty("--player-h", ph + "px");
+  document.documentElement.style.setProperty("--bottom-stack-h", (ph + ch) + "px");
 }
 window.addEventListener("resize", syncPlayerH);
 window.addEventListener("load", syncPlayerH);
 if (typeof ResizeObserver !== "undefined") {
   new ResizeObserver(() => syncPlayerH()).observe($("player"));
+  const cb = $("cast-bar");
+  if (cb) new ResizeObserver(() => syncPlayerH()).observe(cb);
 }
 
 // The persistent "casting to <speaker>" bar. Shown only when can_cast AND a
