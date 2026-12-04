@@ -253,7 +253,11 @@ pub fn authorized(cfg: &Config, headers: &HeaderMap) -> Option<WebUser> {
 
 async fn handle_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     match authorized(&state.cfg, &headers) {
-        Some(u) => Json(serde_json::json!({ "ok": true, "user": u.json() })),
+        Some(u) => {
+            let mut user = u.json();
+            user["can_cast"] = serde_json::json!(crate::cast::user_can_cast(&u.sub, &u.role));
+            Json(serde_json::json!({ "ok": true, "user": user }))
+        }
         None => Json(serde_json::json!({ "ok": false, "auth_required": true })),
     }
 }

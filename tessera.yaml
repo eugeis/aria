@@ -330,6 +330,16 @@ identity:
     origins:
       - https://aria.eisler-systems.de
 
+# ADR 0170 capability role: lets a household member (e.g. anna) control the
+# speakers without being admin. Editor-level so the holder keeps library
+# access; the adapter enforces it on /dl/cast* via the shared IAM state.
+policies:
+  - name: cast-gates
+    about: "The speaker-control capability role."
+    roles:
+      - id: caster
+        level: 20
+
 # ---- the two knowledge collections ----------------------------------------
 vector_dbs:
   # The playable catalog. `kind: entries` = free-form structured JSONL: one
