@@ -203,11 +203,8 @@ fn virtual_connect_payload(conn_type: u32) -> Value {
 }
 
 impl CastSession {
-    /// Stable sender id shared by every Aria Cast connection to a speaker. The
-    /// 2026 firmware scopes a media session to the sender that created it
-    /// (LOAD); a pause/resume/stop from a *different* sender id is refused with
-    /// INVALID_MEDIA_SESSION_ID. A fixed id keeps the LOAD and the transport
-    /// commands on the same "sender", so the speaker controls work.
+    /// Stable sender id shared by every Aria Cast connection to a speaker, so
+    /// Aria presents one logical "sender" for all its cast operations.
     const SENDER_ID: &str = "aria";
 
     pub async fn connect(addr: SocketAddr) -> Result<Self, CastError> {
@@ -451,8 +448,28 @@ impl CastSession {
 
     async fn media_cmd(&mut self, t: &str) -> Result<(), CastError> {
         let tid = self.ensure_transport().await?;
-        self.request(proto::NS_MEDIA, &tid, &json!({ "type": t }), Duration::from_secs(6))
+        // The 2026 firmware rejects session commands (PAUSE/PLAY/STOP) that
+        // omit the mediaSessionId with INVALID_MEDIA_SESSION_ID, so target the
+        // active session explicitly (a media GET_STATUS returns it).
+        let v = self
+            .request(
+                proto::NS_MEDIA,
+                &tid,
+                &json!({ "type": "GET_STATUS" }),
+                Duration::from_secs(6),
+            )
             .await?;
+        let sid = v
+            .get("status")
+            .and_then(|s| s.as_array())
+            .and_then(|a| a.first())
+            .and_then(|s| s.get("mediaSessionId"))
+            .and_then(|x| x.as_u64());
+        let mut p = json!({ "type": t });
+        if let Some(sid) = sid {
+            p["mediaSessionId"] = json!(sid);
+        }
+        self.request(proto::NS_MEDIA, &tid, &p, Duration::from_secs(6)).await?;
         Ok(())
     }
 
@@ -776,6 +793,15 @@ pub mod diag {
                     if m.namespace == NS_RECEIVER {
                         if let Ok(v) = serde_json::from_slice::<Value>(&m.payload) {
                             if let Some(apps) = v["status"]["applications"].as_array() {
+                                out.push_str(&format!("  receiver apps ({}):\n", apps.len()));
+                                for a in apps {
+                                    out.push_str(&format!(
+                                        "    appId={} transportId={} status={:?}\n",
+                                        a["appId"].as_str().unwrap_or("?"),
+                                        a["transportId"].as_str().unwrap_or("?"),
+                                        a.get("status").and_then(|s| s.as_i64()),
+                                    ));
+                                }
                                 if let Some(a) = apps
                                     .iter()
                                     .find(|a| a["appId"].as_str() == Some(proto::APP_MEDIA))
@@ -1043,15 +1069,26 @@ mod tests {
                     "type": "RECEIVER_STATUS"
                 })
                 .to_string();
-                let frame = match rtype {
-                    "CONNECT" => continue,
-                    "LAUNCH" | "GET_STATUS" => proto::encode_frame(&proto::CastMessage::text(
-                        "receiver",
-                        &msg.source_id,
-                        proto::NS_RECEIVER,
-                        &status_with_app,
-                    )),
-                    "LOAD" => {
+                let mns = msg.namespace.as_str();
+                let frame = match (rtype, mns) {
+                    ("CONNECT", _) => continue,
+                    ("LAUNCH", _) | ("GET_STATUS", proto::NS_RECEIVER) => {
+                        proto::encode_frame(&proto::CastMessage::text(
+                            "receiver",
+                            &msg.source_id,
+                            proto::NS_RECEIVER,
+                            &status_with_app,
+                        ))
+                    }
+                    ("GET_STATUS", proto::NS_MEDIA) => {
+                        proto::encode_frame(&proto::CastMessage::text(
+                            TRANSPORT,
+                            &msg.source_id,
+                            proto::NS_MEDIA,
+                            &json!({ "requestId": rid, "status": [{ "mediaSessionId": 42, "playerState": "PLAYING" }], "type": "MEDIA_STATUS" }).to_string(),
+                        ))
+                    }
+                    ("LOAD", _) => {
                         if let Some(url) = v["media"]["contentId"].as_str() {
                             let _ = tx.send(url.to_string());
                         }
@@ -1059,15 +1096,17 @@ mod tests {
                             TRANSPORT,
                             &msg.source_id,
                             proto::NS_MEDIA,
-                            &json!({ "requestId": rid, "status": [{ "playerState": "PLAYING" }], "type": "MEDIA_STATUS" }).to_string(),
+                            &json!({ "requestId": rid, "status": [{ "mediaSessionId": 42, "playerState": "PLAYING" }], "type": "MEDIA_STATUS" }).to_string(),
                         ))
                     }
-                    "PAUSE" | "PLAY" | "STOP" => proto::encode_frame(&proto::CastMessage::text(
-                        TRANSPORT,
-                        &msg.source_id,
-                        proto::NS_MEDIA,
-                        &json!({ "requestId": rid, "status": [{ "playerState": "PAUSED" }], "type": "MEDIA_STATUS" }).to_string(),
-                    )),
+                    ("PAUSE", _) | ("PLAY", _) | ("STOP", _) => {
+                        proto::encode_frame(&proto::CastMessage::text(
+                            TRANSPORT,
+                            &msg.source_id,
+                            proto::NS_MEDIA,
+                            &json!({ "requestId": rid, "status": [{ "mediaSessionId": 42, "playerState": "PAUSED" }], "type": "MEDIA_STATUS" }).to_string(),
+                        ))
+                    }
                     _ => continue,
                 };
                 if tcp.write_all(&frame).await.is_err() {
