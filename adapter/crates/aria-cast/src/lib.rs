@@ -726,6 +726,196 @@ pub mod diag {
         out
     }
 
+    /// Read the current media state of a live device (no LOAD). auth +
+    /// VC(platform) + receiver GET_STATUS -> media transportId + VC(app) +
+    /// media GET_STATUS. Prints playerState / currentTime / title so real
+    /// playback (vs. just an accepted LOAD) can be confirmed.
+    pub async fn diagnose_status(addr: SocketAddr) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("##### status {addr} #####\n"));
+        let mut ch = match channel::Channel::tls_connect(addr).await {
+            Ok(c) => c,
+            Err(e) => return format!("tls_connect failed: {e}\n"),
+        };
+        out.push_str("[1] device-auth\n");
+        do_auth(&mut ch, &mut out).await;
+        out.push_str("[2] VC -> receiver-0 (connType 0)\n");
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_CONNECTION, &connect_payload(0)))
+            .await
+        {
+            return out + &format!("  send VC failed: {e}\n");
+        }
+        out.push_str("[3] GET_STATUS (receiver)\n");
+        let gs = json!({ "requestId": 20, "type": "GET_STATUS" }).to_string();
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_RECEIVER, &gs))
+            .await
+        {
+            return out + &format!("  send GET_STATUS failed: {e}\n");
+        }
+        out.push_str("[4] wait for RECEIVER_STATUS with media transportId\n");
+        let mut transport_id = String::new();
+        let dl = tokio::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            match ch.recv_by(dl).await {
+                Ok(m) => {
+                    if m.namespace == proto::NS_HEARTBEAT {
+                        pong(&mut ch, &m.source_id).await;
+                        continue;
+                    }
+                    if m.namespace == NS_RECEIVER {
+                        if let Ok(v) = serde_json::from_slice::<Value>(&m.payload) {
+                            if let Some(apps) = v["status"]["applications"].as_array() {
+                                if let Some(a) = apps
+                                    .iter()
+                                    .find(|a| a["appId"].as_str() == Some(proto::APP_MEDIA))
+                                {
+                                    if let Some(tid) = a["transportId"].as_str() {
+                                        transport_id = tid.to_string();
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    out.push_str(&format!(
+                        "  -> ns={} text={}\n",
+                        m.namespace,
+                        String::from_utf8_lossy(&m.payload)
+                    ));
+                }
+                Err(e) => {
+                    out.push_str(&format!("  recv: {e}\n"));
+                    break;
+                }
+            }
+        }
+        out.push_str(&format!("[5] transport_id={transport_id}\n"));
+        if transport_id.is_empty() {
+            out.push_str("  (no media app running — nothing to read)\n");
+            return out;
+        }
+        out.push_str("[6] VC -> transportId (connType 2)\n");
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, &transport_id, NS_CONNECTION, &connect_payload(2)))
+            .await
+        {
+            return out + &format!("  send VC(app) failed: {e}\n");
+        }
+        out.push_str("[7] GET_STATUS (media)\n");
+        let mgs = json!({ "requestId": 21, "type": "GET_STATUS" }).to_string();
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, &transport_id, crate::proto::NS_MEDIA, &mgs))
+            .await
+        {
+            return out + &format!("  send media GET_STATUS failed: {e}\n");
+        }
+        out.push_str("[8] media status\n");
+        let dl = tokio::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            match ch.recv_by(dl).await {
+                Ok(m) => {
+                    if m.namespace == proto::NS_HEARTBEAT {
+                        pong(&mut ch, &m.source_id).await;
+                        continue;
+                    }
+                    out.push_str(&format!(
+                        "  -> ns={} text={}\n",
+                        m.namespace,
+                        String::from_utf8_lossy(&m.payload)
+                    ));
+                    if m.namespace == crate::proto::NS_MEDIA {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    out.push_str(&format!("  recv: {e}\n"));
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Stop playback on a live device: auth + VC(platform) + receiver
+    /// GET_STATUS -> media transportId + VC(app) + media STOP. Used to end an
+    /// E2E test so the speaker doesn't keep playing.
+    pub async fn diagnose_stop(addr: SocketAddr) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("##### stop {addr} #####\n"));
+        let mut ch = match channel::Channel::tls_connect(addr).await {
+            Ok(c) => c,
+            Err(e) => return format!("tls_connect failed: {e}\n"),
+        };
+        do_auth(&mut ch, &mut out).await;
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_CONNECTION, &connect_payload(0)))
+            .await
+        {
+            return out + &format!("  send VC failed: {e}\n");
+        }
+        let gs = json!({ "requestId": 30, "type": "GET_STATUS" }).to_string();
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_RECEIVER, &gs))
+            .await
+        {
+            return out + &format!("  send GET_STATUS failed: {e}\n");
+        }
+        let mut transport_id = String::new();
+        let dl = tokio::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            match ch.recv_by(dl).await {
+                Ok(m) => {
+                    if m.namespace == proto::NS_HEARTBEAT {
+                        pong(&mut ch, &m.source_id).await;
+                        continue;
+                    }
+                    if m.namespace == NS_RECEIVER {
+                        if let Ok(v) = serde_json::from_slice::<Value>(&m.payload) {
+                            if let Some(apps) = v["status"]["applications"].as_array() {
+                                if let Some(a) = apps
+                                    .iter()
+                                    .find(|a| a["appId"].as_str() == Some(proto::APP_MEDIA))
+                                {
+                                    if let Some(tid) = a["transportId"].as_str() {
+                                        transport_id = tid.to_string();
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
+                Err(e) => {
+                    out.push_str(&format!("  recv: {e}\n"));
+                    break;
+                }
+            }
+        }
+        if transport_id.is_empty() {
+            out.push_str("  (no media app running — nothing to stop)\n");
+            return out;
+        }
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, &transport_id, NS_CONNECTION, &connect_payload(2)))
+            .await
+        {
+            return out + &format!("  send VC(app) failed: {e}\n");
+        }
+        let stop = json!({ "requestId": 31, "type": "STOP" }).to_string();
+        if let Err(e) = ch
+            .send(&CastMessage::text(SENDER, &transport_id, crate::proto::NS_MEDIA, &stop))
+            .await
+        {
+            return out + &format!("  send STOP failed: {e}\n");
+        }
+        out.push_str(&format!("  STOP sent to transport_id={transport_id}\n"));
+        out
+    }
+
     pub async fn diagnose(addr: SocketAddr) -> String {
         diagnose_play(addr).await
     }
