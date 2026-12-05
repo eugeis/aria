@@ -316,20 +316,41 @@ impl CastSession {
     /// Set the media session's volume (0.0–1.0) and mute state on the active
     /// transport. Like the other session commands this needs the media app to
     /// be running (a cast in progress); fired while nothing is playing it
-    /// surfaces as "no media app is running".
+    /// surfaces as "no media app is running". The 2026 firmware rejects media
+    /// commands that omit the mediaSessionId (INVALID_MEDIA_SESSION_ID), so the
+    /// active session id is fetched first — exactly as `media_cmd` does.
     pub async fn set_volume(&mut self, level: f64, muted: bool) -> Result<(), CastError> {
         let tid = self.ensure_transport().await?;
-        self.request(
-            proto::NS_MEDIA,
-            &tid,
-            &json!({
-                "type": "SET_VOLUME",
-                "volume": { "level": level.clamp(0.0, 1.0), "muted": muted }
-            }),
-            Duration::from_secs(6),
-        )
-        .await?;
+        let sid = self.active_media_session_id(&tid).await;
+        let mut p = json!({
+            "type": "SET_VOLUME",
+            "volume": { "level": level.clamp(0.0, 1.0), "muted": muted }
+        });
+        if let Some(sid) = sid {
+            p["mediaSessionId"] = json!(sid);
+        }
+        self.request(proto::NS_MEDIA, &tid, &p, Duration::from_secs(6)).await?;
         Ok(())
+    }
+
+    /// The active media session id (a media GET_STATUS returns it), or None.
+    /// Shared by the session commands that the firmware only accepts when
+    /// targeted at an explicit session.
+    async fn active_media_session_id(&mut self, tid: &str) -> Option<u64> {
+        let v = self
+            .request(
+                proto::NS_MEDIA,
+                tid,
+                &json!({ "type": "GET_STATUS" }),
+                Duration::from_secs(6),
+            )
+            .await
+            .ok()?;
+        v.get("status")
+            .and_then(|s| s.as_array())
+            .and_then(|a| a.first())
+            .and_then(|s| s.get("mediaSessionId"))
+            .and_then(|x| x.as_u64())
     }
 
     /// Open a virtual connection to `dest`. No reply is expected; a bad VC
