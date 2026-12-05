@@ -511,10 +511,18 @@ player.audio.addEventListener("pause", () => {
   updatePlayerBar();
   if (window.MosaicMediaSession) MosaicMediaSession.paused(player.audio.currentTime);
 });
+// The <audio> element may not expose a duration (VBR MP3s without a Xing
+// header, or a chunked stream): fall back to the duration the library scanned.
+function playerDuration() {
+  const a = player.audio.duration;
+  if (isFinite(a) && a > 0) return a;
+  const cur = player.context?.[player.idx];
+  return cur && cur.duration_ms ? cur.duration_ms / 1000 : 0;
+}
 player.audio.addEventListener("ended", () => playerNext(false));
 player.audio.addEventListener("loadedmetadata", msUpdate);
 player.audio.addEventListener("timeupdate", () => {
-  const d = player.audio.duration || 0;
+  const d = playerDuration();
   $("pp-fill").style.width = d ? `${(100 * player.audio.currentTime) / d}%` : "0%";
   $("pp-time").textContent = `${fmtDur(player.audio.currentTime)} / ${fmtDur(d)}`;
   if (window.MosaicMediaSession) MosaicMediaSession.tick(player.audio.currentTime);
@@ -528,7 +536,7 @@ player.audio.addEventListener("timeupdate", () => {
 });
 $("pp-bar").addEventListener("click", (e) => {
   const r = $("pp-bar").getBoundingClientRect();
-  const d = player.audio.duration || 0;
+  const d = playerDuration();
   if (d) player.audio.currentTime = ((e.clientX - r.left) / r.width) * d;
 });
 // Transport routes to the active destination: the cast speakers while a track
