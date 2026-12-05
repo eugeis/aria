@@ -1142,7 +1142,9 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .searchbox { flex: 1 1 100%; }
   .searchbox input { min-width: 0; padding: 8px 12px; }
   .searchbox select { display: none; }
-  .searchbox .sb-modes { flex: none; }
+  /* width:auto overrides the general mobile .seg{width:100%} so the
+     Bibliothek|YouTube toggle sizes to its content and fits beside the input */
+  .searchbox .sb-modes { flex: none; width: auto; }
   .sb-modes button { padding: 5px 7px; font-size: 11px; }
   .searchbox .sb-ic { display: none; }
   .row-cards { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
