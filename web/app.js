@@ -604,6 +604,20 @@ try {
 function saveCastDevices() {
   try { localStorage.setItem(CAST_STORE, JSON.stringify(castDevices)); } catch (e) {}
 }
+// Memorized cast-device list (user's explicit ask): the sheet renders from this
+// instantly; the slow /dl/cast/devices (mDNS browse) runs only on refresh or when empty.
+const CAST_CACHE = "aria.castDeviceCache";
+let castDeviceCache = [];
+try {
+  const rawCache = localStorage.getItem(CAST_CACHE) || "";
+  if (rawCache) castDeviceCache = JSON.parse(rawCache);
+  if (!Array.isArray(castDeviceCache)) castDeviceCache = [];
+  castDeviceCache = castDeviceCache.filter((d) => d && d.addr);
+} catch (e) { castDeviceCache = []; }
+function saveCastDeviceCache(devs) {
+  castDeviceCache = (devs || []).filter((d) => d && d.addr);
+  try { localStorage.setItem(CAST_CACHE, JSON.stringify(castDeviceCache)); } catch (e) {}
+}
 let castState = null; // {devices, names, playing, trackId, title}
 
 function setCanCast(v) {
@@ -808,12 +822,9 @@ function closeCastSheet() { $("cast-sheet").classList.add("hidden"); }
 let castSheetCur = null; // the {id, title} of the track being cast
 async function openCastSheet(cur) {
   const sheet = $("cast-sheet");
-  const list = $("cast-sheet-list");
-  const hint = $("cast-sheet-hint");
   const send = $("cast-sheet-send");
+  const refresh = $("cast-sheet-refresh");
   castSheetCur = cur;
-  list.innerHTML = "";
-  hint.textContent = "Geräte werden gesucht …";
   if (send) { send.disabled = true; send.textContent = "Senden"; }
   const stopBtn = $("cast-sheet-stop");
   if (stopBtn) {
@@ -821,7 +832,15 @@ async function openCastSheet(cur) {
     stopBtn.onclick = () => { castCommand("stop"); closeCastSheet(); };
   }
   document.querySelectorAll("#cast-sheet [data-close]").forEach((b) => (b.onclick = closeCastSheet));
+  if (refresh) refresh.onclick = () => loadCastDevices(true);
   sheet.classList.remove("hidden");
+  if (castDeviceCache.length) renderCastSheet(castDeviceCache, "");
+  else await loadCastDevices(false);
+}
+
+async function loadCastDevices(manual) {
+  const hint = $("cast-sheet-hint");
+  hint.textContent = "Geräte werden gesucht …";
   let d;
   try {
     d = await api("/dl/cast/devices");
@@ -829,14 +848,24 @@ async function openCastSheet(cur) {
     hint.textContent = "Fehler: " + e.message;
     return;
   }
-  const devs = d.devices || [];
+  const devs = (d.devices || []).filter((x) => x && x.addr);
   if (!devs.length) {
+    saveCastDeviceCache([]);
     hint.textContent =
       (d.note || "Kein Google Home Gerät gefunden.") +
       " — im Adapter [cast].enabled aktivieren und (ohne mDNS über das Pod-Netz) ARIA_CAST_DEVICE festpinnen.";
     return;
   }
-  hint.textContent = "";
+  saveCastDeviceCache(devs);
+  renderCastSheet(devs, manual ? "Aktualisiert." : "");
+}
+
+function renderCastSheet(devs, hint) {
+  const list = $("cast-sheet-list");
+  const hintEl = $("cast-sheet-hint");
+  const send = $("cast-sheet-send");
+  list.innerHTML = "";
+  hintEl.textContent = hint || "";
   const selected = new Set(castDevices); // pre-select the last cast targets
   const refreshSend = () => {
     if (!send) return;
@@ -2344,7 +2373,7 @@ function openAlbum(artist, album) {
         <button class="ghost" data-act="pladd-album" data-artist="${esc(artist)}" data-album="${esc(album)}">＋ Zur Playlist</button>
       </div>
     </div>`;
-  $("album-tracks").innerHTML = al.tracks.map((t) => trackRowHtml(t)).join("");
+  $("album-tracks").innerHTML = al.tracks.map((t, i) => trackRowHtml(t, { artist, album, idx: i })).join("");
   const back = () => openDrill("artists", []);
   const b = document.createElement("button");
   b.className = "ghost al-back";
@@ -2468,7 +2497,9 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const act = b.dataset.act;
   if (act === "play") playTrackId(Number(b.dataset.id));
+  else if (act === "play-album") playContext(albumTracks(b.dataset.artist, b.dataset.album), Number(b.dataset.idx));
   else if (act === "cast") castTrackId(Number(b.dataset.id), b.dataset.title);
+  else if (act === "cast-album") castTrackId(Number(b.dataset.id), b.dataset.title, albumTracks(b.dataset.artist, b.dataset.album), Number(b.dataset.idx));
   else if (act === "cast-pl") castPlaylistFirst(b.dataset.id, b.dataset.title);
   else if (act === "pladd") addTrackToPlaylist(Number(b.dataset.id));
   else if (act === "playall-ids") playIds(b.dataset.ids.split(",").filter(Boolean));
@@ -2567,7 +2598,13 @@ function promptPlaylist(hint) {
 // One library track row (play + playlist via the global data-act
 // dispatcher, keyed by track id — the search's endless pages and the
 // album track list share this renderer).
-function trackRowHtml(t) {
+function trackRowHtml(t, albumCtx) {
+  // albumCtx {artist, album, idx}: the row then plays/casts inside the WHOLE
+  // album (so next/prev walks it); search rows pass nothing and stay single-track.
+  const inAlbum = !!(albumCtx && albumCtx.artist != null && albumCtx.album != null);
+  const aAttr = inAlbum
+    ? ` data-artist="${esc(albumCtx.artist)}" data-album="${esc(albumCtx.album)}" data-idx="${albumCtx.idx}"`
+    : "";
   return `
   <div class="t-row">
     <span class="t-no">${t.track_no ? esc(String(t.track_no).padStart(2, "0")) : ""}</span>
@@ -2575,8 +2612,8 @@ function trackRowHtml(t) {
     <span class="t-meta muted">${esc(t.artist)}${t.album ? ` · ${esc(t.album)}` : ""}</span>
     <span class="t-dur">${fmtDur(Math.round((t.duration_ms || 0) / 1000))}</span>
     <span class="t-actions">
-      <button class="act" data-act="play" data-id="${t.id}" title="Abspielen">▶</button>
-      <button class="act cast-btn" data-act="cast" data-id="${t.id}" data-title="${esc(t.title)}" title="Auf Google Home senden">📡</button>
+      <button class="act" data-act="${inAlbum ? "play-album" : "play"}" data-id="${t.id}"${aAttr} title="Abspielen">▶</button>
+      <button class="act cast-btn" data-act="${inAlbum ? "cast-album" : "cast"}" data-id="${t.id}" data-title="${esc(t.title)}"${aAttr} title="Auf Google Home senden">📡</button>
       <button class="act" data-act="pladd" data-id="${t.id}" title="Zur Playlist">＋</button>
     </span>
   </div>`;

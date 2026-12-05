@@ -385,11 +385,13 @@
     <div id="player-artist" class="player-artist muted"></div>
   </div>
   <div class="player-controls">
-    <button id="pp-shuffle" title="Zufall abspielen" class="pp-transport pp-t">⤨</button>
+    <!-- shuffle + repeat stay tappable while idle (pre-set the mode); prev/play/next
+         keep pp-t so the idle bar greys them out (nothing to advance/play yet). -->
+    <button id="pp-shuffle" title="Zufall abspielen" class="pp-transport">⤨</button>
     <button id="pp-prev" title="Vorheriges" class="pp-t">⏮</button>
     <button id="pp-play" title="Play/Pause" class="pp-t">▶</button>
     <button id="pp-next" title="Nächstes" class="pp-t">⏭</button>
-    <button id="pp-repeat" title="Wiederholen: aus" class="pp-transport pp-t">🔁</button>
+    <button id="pp-repeat" title="Wiederholen: aus" class="pp-transport">🔁</button>
     <button id="pp-cast" title="Auf Google Home senden" class="pp-transport">📡</button>
     <span class="vol-group">
       <button id="vol-down" class="vol-btn" title="Leiser">−</button>
@@ -440,7 +442,10 @@
   <div class="sheet-panel">
     <div class="sheet-head">
       <span>Google Home Ziele</span>
-      <button class="ghost" data-close>✕</button>
+      <span class="sh-actions">
+        <button id="cast-sheet-refresh" class="ghost" title="Geräte neu suchen" aria-label="Geräte neu suchen">⟳</button>
+        <button class="ghost" data-close aria-label="Schließen">✕</button>
+      </span>
     </div>
     <div id="cast-sheet-list" class="sheet-list"></div>
     <button id="cast-sheet-send" class="cast-send" disabled>Senden</button>
