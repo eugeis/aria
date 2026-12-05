@@ -627,13 +627,14 @@ function saveCastDeviceCache(devs) {
   try { localStorage.setItem(CAST_CACHE, JSON.stringify(castDeviceCache)); } catch (e) {}
 }
 let castState = null; // {devices, names, playing, trackId, title}
+let castPollTimer = null; // while casting, poll the speaker's position every 2 s
 
 function setCanCast(v) {
   canCast = !!v;
   document.body.classList.toggle("can-cast", canCast);
   const b = $("pp-cast");
   if (b) b.classList.toggle("hidden", !canCast);
-  if (!canCast) castState = null;
+  if (!canCast) { castState = null; stopCastPoll(); }
   updatePlayerBar();
 }
 
@@ -693,10 +694,29 @@ function updatePlayerBar() {
 // Cast a track (by id) to a speaker: ALWAYS opens the device picker so the
 // user can (re)choose the room — the old bug was that a stored device made
 // the picker unreachable.
+// The speaker plays single tracks, so cast next/prev only works with a
+// multi-track context. When a cast has no explicit context (a single track
+// from a card/search/recent), use the track's ALBUM so advance can walk it.
+function albumContextFor(trackId) {
+  for (const c of library?.collections || []) {
+    for (const a of c.artists || []) {
+      for (const al of a.albums || []) {
+        const i = (al.tracks || []).findIndex((t) => t.id === trackId);
+        if (i >= 0) return { list: al.tracks, idx: i };
+      }
+    }
+  }
+  return null;
+}
 function castTrackId(id, title, context, idx) {
   if (!canCast) return;
   if (id == null) return toast("Kein Titel zum Senden", true);
-  openCastSheet({ id, title: title || "", context, idx });
+  let ctx = context, i = idx;
+  if (!ctx || !ctx.length) {
+    const ac = albumContextFor(id);
+    if (ac) { ctx = ac.list; i = ac.idx; }
+  }
+  openCastSheet({ id, title: title || "", context: ctx, idx: i });
 }
 
 // Playlist cards: the /dl/playlists summary has no items, so resolve the
@@ -757,6 +777,7 @@ async function castTo(devs, names, cur, context, idx) {
       volume: castState ? castState.volume : 0.6,
     };
     updatePlayerBar();
+    startCastPoll();
     const okCount = r.results ? r.results.filter((x) => x.ok).length : devs.length;
     const label = names.length <= 2 ? names.join(" + ") : names.length + " Geräte";
     toast(okCount === devs.length
@@ -765,6 +786,37 @@ async function castTo(devs, names, cur, context, idx) {
   } catch (e) {
     toast("Cast fehlgeschlagen: " + e.message, true);
   }
+}
+
+// While casting the browser audio is paused, so its timeupdate never fires —
+// poll the speaker's position (media GET_STATUS) to drive the progress line.
+async function pollCastStatus() {
+  if (!castState) return stopCastPoll();
+  try {
+    const r = await api("/dl/cast/status", { method: "POST", body: JSON.stringify({ devices: castState.devices }) });
+    if (!r || !r.ok || !r.status || !castState) return;
+    const st = r.status;
+    const cur = castState.context?.[castState.idx];
+    const known = cur && cur.duration_ms ? cur.duration_ms / 1000 : 0;
+    const dur = st.duration > 0 ? st.duration : known;
+    const pos = st.current_time || 0;
+    castState.playing = st.player_state === "PLAYING";
+    const fill = $("pp-fill");
+    if (fill) fill.style.width = dur ? `${Math.min(100, (100 * pos) / dur)}%` : "0%";
+    const t = $("pp-time");
+    if (t) t.textContent = `${fmtDur(pos)} / ${fmtDur(dur)}`;
+    updatePlayerBar();
+  } catch (e) {
+    // speaker briefly unreachable — keep the timer, retry on the next tick
+  }
+}
+function startCastPoll() {
+  if (castPollTimer) return;
+  pollCastStatus();
+  castPollTimer = setInterval(pollCastStatus, 2000);
+}
+function stopCastPoll() {
+  if (castPollTimer) { clearInterval(castPollTimer); castPollTimer = null; }
 }
 
 // Speaker transport: pause / resume / stop / volume target the SPEAKER (the
@@ -777,7 +829,7 @@ async function castCommand(cmd, level) {
     await api("/dl/cast/command", { method: "POST", body: JSON.stringify(body) });
     if (cmd === "pause") castState.playing = false;
     else if (cmd === "resume") castState.playing = true;
-    else if (cmd === "stop") castState = null;
+    else if (cmd === "stop") { castState = null; stopCastPoll(); }
     else if (cmd === "volume" && level != null) castState.volume = level;
     updatePlayerBar();
   } catch (e) {

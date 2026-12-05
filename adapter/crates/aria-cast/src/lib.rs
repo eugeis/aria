@@ -513,6 +513,34 @@ impl CastSession {
         Ok(())
     }
 
+    /// The speaker's media position: `(currentTime, expectedDuration, playerState)`
+    /// in seconds. `expectedDuration` is 0 when the speaker can't report it (VBR /
+    /// unknown-length stream) — the caller falls back to the track's known length.
+    pub async fn status(&mut self) -> Result<(f64, f64, String), CastError> {
+        let tid = self.ensure_transport().await?;
+        let v = self
+            .request(
+                proto::NS_MEDIA,
+                &tid,
+                &json!({ "type": "GET_STATUS" }),
+                Duration::from_secs(6),
+            )
+            .await?;
+        let s = v
+            .get("status")
+            .and_then(|x| x.as_array())
+            .and_then(|a| a.first())
+            .ok_or_else(|| CastError::NotFound("no media status from speaker".into()))?;
+        let current = s.get("currentTime").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let duration = s.get("expectedDuration").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let state = s
+            .get("playerState")
+            .and_then(|x| x.as_str())
+            .unwrap_or("IDLE")
+            .to_string();
+        Ok((current, duration, state))
+    }
+
     async fn media_load(
         &mut self,
         url: &str,

@@ -108,7 +108,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/dl/cast/devices", get(handle_devices))
         .route("/dl/cast", post(handle_cast))
         .route("/dl/cast/command", post(handle_cast_command))
-}
+        .route("/dl/cast/status", post(handle_cast_status))
+    }
 
 /// List the Google Cast devices on the LAN (read-only; works even when casting
 /// is disabled, so setup can find the speaker's name to pin). Gated to cast
@@ -374,6 +375,48 @@ struct CastCommandBody {
     mute: Option<bool>,
 }
 
+/// Body for POST /dl/cast/status: which speaker to query the position of.
+#[derive(Deserialize)]
+struct CastStatusBody {
+    /// Target speaker (`ip:port`); defaults to the first of `devices` or the pin.
+    #[serde(default)]
+    device: Option<String>,
+    /// Multi-speaker cast targets (a group shares one position; the first is read).
+    #[serde(default)]
+    devices: Option<Vec<String>>,
+}
+
+/// Report the cast speaker's position (currentTime / expectedDuration /
+/// playerState) so the web player shows the elapsed time while casting — the
+/// browser audio is paused during a cast, so it cannot read the speaker itself.
+async fn handle_cast_status(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Json<CastStatusBody>,
+) -> Response {
+    let Some(u) = authorized(&state.cfg, &headers) else {
+        return denied();
+    };
+    if !user_can_cast(&u.sub, &u.role) {
+        return cast_forbidden();
+    }
+    if !state.cfg.cast.enabled {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "cast is disabled in config ([cast].enabled)" })),
+        )
+            .into_response();
+    }
+    let device = body
+        .device
+        .clone()
+        .or_else(|| body.devices.as_deref().and_then(|d| d.first().cloned()));
+    match cast_status_on(&state, device.as_deref()).await {
+        Ok(s) => Json(json!({ "ok": true, "status": s })).into_response(),
+        Err(e) => Json(json!({ "ok": false, "error": e })).into_response(),
+    }
+}
+
 /// Transport command (pause/resume/stop) to a specific speaker.
 async fn handle_cast_command(
     State(state): State<Arc<AppState>>,
@@ -464,6 +507,24 @@ pub(crate) async fn cast_command_on(
     };
     r.map_err(|e| e.to_string())?;
     Ok(target.friendly)
+}
+
+/// Query a speaker's media position (for the cast progress display).
+pub(crate) async fn cast_status_on(state: &AppState, device: Option<&str>) -> Result<Value, String> {
+    let pin = device.map(str::to_string).or_else(|| state.cfg.cast.device.clone());
+    let target = aria_cast::resolve(pin.as_deref(), DISCOVER_TIMEOUT)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut session = aria_cast::CastSession::connect(target.addr)
+        .await
+        .map_err(|e| e.to_string())?;
+    let (current, duration, player_state) = session.status().await.map_err(|e| e.to_string())?;
+    Ok(json!({
+        "device": target.friendly,
+        "current_time": current,
+        "duration": duration,
+        "player_state": player_state,
+    }))
 }
 
 #[cfg(test)]
