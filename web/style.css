@@ -262,6 +262,8 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
 .cast-name { flex: 1 1 auto; min-width: 0; font-weight: 600; }
 .cast-send { display: block; width: calc(100% - 24px); margin: 4px 12px 8px; padding: 12px; border-radius: 10px; border: none; background: var(--accent); color: #0b0e12; font-size: 15px; font-weight: 600; cursor: pointer; }
 .cast-send:disabled { opacity: 0.5; cursor: default; }
+.cast-stop { display: block; width: calc(100% - 24px); margin: 0 12px 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 14px; cursor: pointer; }
+.cast-stop:hover { border-color: var(--accent); color: var(--accent); }
 @media (min-width: 721px) {
   .sheet-panel {
     left: 50%; right: auto; bottom: auto; top: 50%;
@@ -410,10 +412,10 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   gap: 14px;
   background: #141a21;
   border-top: 1px solid var(--line);
-  padding: 10px 18px;
+  padding: 12px 20px;
 }
 .player-art {
-  width: 46px; height: 46px;
+  width: 50px; height: 50px;
   border-radius: 8px;
   background: var(--panel2);
   flex: none;
@@ -427,16 +429,33 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   background: var(--panel2);
   border: 1px solid var(--line);
   color: var(--text);
-  width: 40px; height: 36px;
+  width: 44px; height: 40px;
   border-radius: 8px;
   cursor: pointer;
-  font-size: 14px;
+  font-size: 15px;
 }
 .player-controls button:hover { filter: brightness(1.25); }
 /* shuffle / repeat (spotifast transport states): dim when off, the accent
    when active — 🔁 = repeat-context, 🔂 = repeat-track */
 .pp-transport { color: var(--muted); font-size: 13px; }
 .pp-transport.on { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel2)); }
+.vol-group { display: flex; align-items: center; gap: 4px; }
+.vol-btn {
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  width: 34px; height: 40px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
+.vol-btn:hover { filter: brightness(1.25); }
+.vol-val { font-size: 12px; min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+/* idle = nothing playing and not casting: dim + disable transport (cast/volume stay live) */
+.player.idle .pp-t { opacity: 0.4; pointer-events: none; }
+.player.casting .player-artist { color: var(--accent); }
 .player-progress { flex: 1; display: flex; align-items: center; gap: 10px; }
 .pp-bar { flex: 1; height: 6px; background: var(--panel2); border-radius: 3px; cursor: pointer; position: relative; }
 .pp-fill { height: 100%; width: 0; background: var(--accent); border-radius: 3px; }
@@ -548,9 +567,12 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   }
   .pp-expand { display: block; }
   .player-info { flex: 1 1 auto; min-width: 0; cursor: pointer; }
-  .player-controls { order: 2; width: 100%; justify-content: space-evenly; gap: 0; margin-top: 2px; }
+  .player-controls { order: 2; width: 100%; justify-content: space-evenly; gap: 0; margin-top: 2px; flex-wrap: wrap; row-gap: 4px; }
   .player-controls button { width: 44px; height: 44px; font-size: 16px; }
   .player:not(.full) #pp-play { width: 52px; font-size: 18px; }
+  .vol-group { gap: 2px; }
+  .vol-btn { width: 30px; height: 44px; font-size: 18px; }
+  .vol-val { font-size: 11px; min-width: 20px; }
   .player-progress {
     order: 1;
     position: absolute;
@@ -1113,6 +1135,12 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
 
 /* ══ mobile (<= 720px) ══════════════════════════════════════════════════ */
 @media (max-width: 720px) {
+  /* The searchbox (input + the fixed-width "Bibliothek|YouTube" mode seg)
+     cannot fit one 390px row with the menu + logo — wrap it to a full-width
+     second row so the phone never scrolls horizontally. */
+  .topbar { flex-wrap: wrap; row-gap: 6px; padding: 8px 10px; }
+  .searchbox { flex: 1 1 100%; }
+  .searchbox input { min-width: 0; padding: 8px 12px; }
   .searchbox select { display: none; }
   .searchbox .sb-modes { flex: none; }
   .sb-modes button { padding: 5px 7px; font-size: 11px; }
@@ -1343,61 +1371,11 @@ body.offline-mode .searchbox input { border-color: #7a5f22; }
 
 /* ══ cast (Feature A) ═══════════════════════════════════════════════════
    The 📡 buttons are hidden unless the user may cast (body.can-cast, set
-   from /dl/me). The persistent #cast-bar sits directly above the player
-   (bottom: var(--player-h), kept in sync by syncPlayerH in app.js). */
+   from /dl/me). The persistent #player is the single always-visible command
+   bar; while casting it shows the target and its transport + volume route to
+   the speakers (the old separate #cast-bar was folded into it). */
 .cast-btn { display: none; }
 body.can-cast .cast-btn { display: flex; align-items: center; justify-content: center; }
-
-.cast-bar {
-  position: fixed;
-  left: 0; right: 0;
-  bottom: var(--player-h, 0px);
-  z-index: 89;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--panel);
-  border-top: 1px solid var(--line);
-  padding: 6px 12px;
-  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.35);
-}
-.cb-ic { font-size: 16px; flex: none; color: var(--accent); }
-.cb-name {
-  flex: none;
-  max-width: 40vw;
-  background: none;
-  border: 1px solid var(--line);
-  color: var(--text);
-  border-radius: 8px;
-  padding: 5px 10px;
-  font-size: 13px;
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cb-name:hover { border-color: var(--accent); color: var(--accent); }
-.cb-track {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cb-actions { display: flex; gap: 8px; flex: none; }
-.cb-btn {
-  width: 48px;
-  height: 44px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--panel2);
-  color: var(--text);
-  font-size: 16px;
-  cursor: pointer;
-  padding: 0;
-}
-.cb-btn:hover { border-color: var(--accent); color: var(--accent); }
 
 /* the 📡 cast button on cards (bottom-left, the play FAB is bottom-right) */
 .card-cast {

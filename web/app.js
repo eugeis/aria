@@ -253,12 +253,9 @@ async function playContext(list, idx, manual = true) {
 async function playCurrent() {
   const cur = player.context[player.idx];
   if (!cur) return;
-  $("player").classList.remove("hidden");
   player.confirmSent = false;
+  updatePlayerBar();
   try {
-    $("player-title").textContent = cur.title;
-    $("player-artist").textContent = cur.artist || "";
-    $("pp-play").textContent = "❚❚";
     msTrack(cur);
     renderRail();
     // Album art for the current track (embedded or enrichment-embedded)
@@ -494,6 +491,7 @@ $("pp-shuffle").addEventListener("click", () => {
   player.order = player.shuffle
     ? shuffleOrder(Math.max(player.idx, 0))
     : null;
+  if (isCasting()) castState.order = player.shuffle ? shuffleFor(castState.context, castState.idx) : null;
   savePlayerPrefs();
   syncTransportButtons();
 });
@@ -506,11 +504,11 @@ $("pp-repeat").addEventListener("click", () => {
 syncTransportButtons();
 
 player.audio.addEventListener("play", () => {
-  $("pp-play").textContent = "❚❚";
+  updatePlayerBar();
   if (window.MosaicMediaSession) MosaicMediaSession.playing(player.audio.currentTime);
 });
 player.audio.addEventListener("pause", () => {
-  $("pp-play").textContent = "▶";
+  updatePlayerBar();
   if (window.MosaicMediaSession) MosaicMediaSession.paused(player.audio.currentTime);
 });
 player.audio.addEventListener("ended", () => playerNext(false));
@@ -533,23 +531,44 @@ $("pp-bar").addEventListener("click", (e) => {
   const d = player.audio.duration || 0;
   if (d) player.audio.currentTime = ((e.clientX - r.left) / r.width) * d;
 });
-$("pp-play").addEventListener("click", () => {
+// Transport routes to the active destination: the cast speakers while a track
+// is cast, otherwise the local <audio>.
+function isCasting() { return !!castState; }
+function transportPlay() {
+  if (isCasting()) { castCommand(castState.playing ? "pause" : "resume"); return; }
+  if (!player.context.length) return toast("Kein Titel im Player", true);
   if (player.audio.paused) player.audio.play(); else player.audio.pause();
-});
-$("pp-next").addEventListener("click", () => playerNext(true));
-$("pp-prev").addEventListener("click", playerPrev);
+}
+function transportStep(dir) {
+  if (isCasting()) { castStep(dir); return; }
+  if (dir > 0) playerNext(true); else playerPrev();
+}
+$("pp-play").addEventListener("click", transportPlay);
+$("pp-next").addEventListener("click", () => transportStep(1));
+$("pp-prev").addEventListener("click", () => transportStep(-1));
+// Volume: -/+ step the active destination's level (local audio or the speaker).
+const VOL_STEP = 0.1;
+function currentVolume() {
+  if (isCasting()) return castState.volume != null ? castState.volume : 0.6;
+  return player.audio.volume != null ? player.audio.volume : 1;
+}
+function setVolume(v) {
+  v = Math.max(0, Math.min(1, Math.round(v * 100) / 100));
+  if (isCasting()) castCommand("volume", v);
+  else { player.audio.volume = v; updatePlayerBar(); }
+}
+$("vol-down").addEventListener("click", () => setVolume(currentVolume() - VOL_STEP));
+$("vol-up").addEventListener("click", () => setVolume(currentVolume() + VOL_STEP));
 // The OS transport (media keys, lock screen, Android notification) flows
 // back through the ADR 0172 bridge — a next from the OS is a manual change.
 if (window.MosaicMediaSession) {
   MosaicMediaSession.on({
-    play: () => player.audio.play(),
-    pause: () => player.audio.pause(),
-    nexttrack: () => playerNext(true),
-    previoustrack: () => playerPrev(),
-    seekto: (t) => {
-      if (isFinite(player.audio.duration) && player.audio.duration > 0) player.audio.currentTime = t;
-    },
-    stop: () => player.audio.pause(),
+    play: () => { if (isCasting()) castCommand("resume"); else if (player.context.length) player.audio.play(); },
+    pause: () => { if (isCasting()) castCommand("pause"); else player.audio.pause(); },
+    nexttrack: () => transportStep(1),
+    previoustrack: () => transportStep(-1),
+    seekto: (t) => { if (!isCasting() && isFinite(player.audio.duration) && player.audio.duration > 0) player.audio.currentTime = t; },
+    stop: () => { if (isCasting()) castCommand("stop"); else player.audio.pause(); },
   });
 }
 // Phones: tap the title / expand button for the full-screen player.
@@ -567,12 +586,12 @@ $("pp-close").addEventListener("click", () => {
 
 // ── Google Home cast (send a track to the speaker) ──────────────────────
 // can_cast (from /dl/me) gates ALL cast UI: the row/card 📡 buttons (via the
-// body.can-cast class), the player's #pp-cast, and the persistent #cast-bar.
-// Without it, no /dl/cast* endpoint is ever called. The chosen target(s)
-// persist in aria.castDevices (a pin list — multi-speaker; the old
-// aria.castDevice single pin is migrated). castState is session-only (the
-// backend has no "current cast" endpoint, so the bar shows only after an
-// explicit cast).
+// body.can-cast class) and the player's #pp-cast button + cast state. Without
+// it, no /dl/cast* endpoint is ever called. The chosen target(s) persist in
+// aria.castDevices (a pin list — multi-speaker; the old aria.castDevice single
+// pin is migrated). castState is session-only (the backend has no "current
+// cast" endpoint, so the player shows the cast target only after an explicit
+// cast).
 const CAST_STORE = "aria.castDevices";
 const CAST_STORE_OLD = "aria.castDevice";
 let canCast = false;
@@ -592,7 +611,8 @@ function setCanCast(v) {
   document.body.classList.toggle("can-cast", canCast);
   const b = $("pp-cast");
   if (b) b.classList.toggle("hidden", !canCast);
-  if (!canCast) { castState = null; updateCastBar(); }
+  if (!canCast) castState = null;
+  updatePlayerBar();
 }
 
 function updateCastBtn() {
@@ -604,55 +624,57 @@ function updateCastBtn() {
     : "Auf Google Home senden";
 }
 updateCastBtn();
+updatePlayerBar();
 
-// Keep --player-h in sync so the cast bar sits directly above the player,
-// and --bottom-stack-h (player + cast bar) so in-flow views (the ASK page)
-// can reserve that space and not run under the fixed bottom bars.
+// Keep --player-h (and --bottom-stack-h, now just the player since the old
+// separate cast bar was folded into it) in sync so in-flow views (the ASK
+// page) reserve space and don't run under the fixed bottom bar.
 function syncPlayerH() {
   const p = $("player");
-  const ph = p && !p.classList.contains("hidden") ? p.offsetHeight : 0;
-  const cb = $("cast-bar");
-  const ch = cb && !cb.classList.contains("hidden") ? cb.offsetHeight : 0;
+  const ph = p ? p.offsetHeight : 0;
   document.documentElement.style.setProperty("--player-h", ph + "px");
-  document.documentElement.style.setProperty("--bottom-stack-h", (ph + ch) + "px");
+  document.documentElement.style.setProperty("--bottom-stack-h", ph + "px");
 }
 window.addEventListener("resize", syncPlayerH);
 window.addEventListener("load", syncPlayerH);
 if (typeof ResizeObserver !== "undefined") {
   new ResizeObserver(() => syncPlayerH()).observe($("player"));
-  const cb = $("cast-bar");
-  if (cb) new ResizeObserver(() => syncPlayerH()).observe(cb);
 }
 
-// The persistent "casting to <speaker>" bar. Shown only when can_cast AND a
-// track is currently cast. play/pause/stop target the SPEAKER via
-// POST /dl/cast/command (never the browser audio). The name is tappable to
-// change the device (fixes the old "can't switch room" bug).
-function updateCastBar() {
-  const bar = $("cast-bar");
-  if (!bar) return;
-  if (!canCast || !castState) {
-    bar.classList.add("hidden");
-    syncPlayerH();
-    return;
+// The single always-visible command bar. Reflects the active destination: the
+// local track when playing in the app, or the cast target (📡 <speaker>) while
+// casting; also drives the play/pause glyph and the volume readout.
+function updatePlayerBar() {
+  const p = $("player");
+  if (!p) return;
+  const casting = isCasting();
+  const hasLocal = player.context.length > 0 && player.idx >= 0;
+  p.classList.toggle("casting", casting);
+  p.classList.toggle("idle", !casting && !hasLocal);
+  if (casting) {
+    $("player-title").textContent = castState.title || "?";
+    const label = castState.names.length <= 2 ? castState.names.join(" + ") : castState.names.length + " Geräte";
+    $("player-artist").textContent = "📡 " + label;
+  } else if (hasLocal) {
+    const cur = player.context[player.idx];
+    $("player-title").textContent = cur.title;
+    $("player-artist").textContent = cur.artist || "";
+  } else {
+    $("player-title").textContent = "Bereit";
+    $("player-artist").textContent = "";
   }
-  bar.classList.remove("hidden");
-  $("cast-bar-name").textContent =
-    castState.names.length <= 2 ? castState.names.join(" + ") : castState.names.length + " Geräte";
-  $("cast-bar-track").textContent = castState.title || "";
-  const play = $("cast-bar-play");
-  play.textContent = castState.playing ? "❚❚" : "▶";
-  play.title = castState.playing ? "Pausieren" : "Abspielen";
-  syncPlayerH();
+  const playing = casting ? castState.playing : (hasLocal && !player.audio.paused);
+  $("pp-play").textContent = playing ? "❚❚" : "▶";
+  $("vol-val").textContent = String(Math.round(currentVolume() * 100));
 }
 
 // Cast a track (by id) to a speaker: ALWAYS opens the device picker so the
 // user can (re)choose the room — the old bug was that a stored device made
 // the picker unreachable.
-function castTrackId(id, title) {
+function castTrackId(id, title, context, idx) {
   if (!canCast) return;
   if (id == null) return toast("Kein Titel zum Senden", true);
-  openCastSheet({ id, title: title || "" });
+  openCastSheet({ id, title: title || "", context, idx });
 }
 
 // Playlist cards: the /dl/playlists summary has no items, so resolve the
@@ -661,27 +683,38 @@ async function castPlaylistFirst(plId, title) {
   if (!canCast) return;
   try {
     const r = await api(`/dl/playlists/${plId}`);
-    const first = (r.playlist?.items || []).find(
+    const items = (r.playlist?.items || []).filter(
       (it) => it.kind === "track" && it.track_id != null && it.playable !== false && !it.missing
     );
+    const first = items[0];
     if (!first) return toast("Kein abspielbarer Titel in der Playlist", true);
-    openCastSheet({ id: first.track_id, title: first.title || title || "" });
+    openCastSheet({
+      id: first.track_id,
+      title: first.title || title || "",
+      context: items.map((it) => ({ id: it.track_id, title: it.title, artist: it.artist || "" })),
+      idx: 0,
+    });
   } catch (e) {
     toast("Cast: " + e.message, true);
   }
 }
 
-// The player's 📡 button: cast the current track (same picker flow).
+// The player's 📡 button: cast the current track (same picker flow); while
+// casting it re-opens the picker on the cast context (change/stop target).
 $("pp-cast").addEventListener("click", () => {
+  if (isCasting()) {
+    openCastSheet({ id: castState.trackId, title: castState.title, context: castState.context, idx: castState.idx });
+    return;
+  }
   const cur = player.context?.[player.idx];
   if (!cur) { toast("Kein Titel im Player", true); return; }
-  castTrackId(cur.id, cur.title);
+  castTrackId(cur.id, cur.title, player.context, player.idx);
 });
 
 // Cast a track to a set of speakers. devs = array of pins, names = array of
 // labels aligned with devs. The backend casts to each in parallel and reports
 // per-device results, so a partially failed cast still says how many landed.
-async function castTo(devs, names, cur) {
+async function castTo(devs, names, cur, context, idx) {
   try {
     const r = await api("/dl/cast", {
       method: "POST",
@@ -692,8 +725,16 @@ async function castTo(devs, names, cur) {
     updateCastBtn();
     // Avoid double playback: the speakers now play, so pause the browser.
     player.audio.pause();
-    castState = { devices: devs.slice(), names: names.slice(), playing: true, trackId: cur.id, title: cur.title || "?" };
-    updateCastBar();
+    const ctx = context && context.length ? context : [cur];
+    const i = idx != null && idx >= 0 && idx < ctx.length ? idx : 0;
+    castState = {
+      devices: devs.slice(), names: names.slice(), playing: true,
+      trackId: cur.id, title: cur.title || "?",
+      context: ctx, idx: i,
+      order: player.shuffle ? shuffleFor(ctx, i) : null,
+      volume: castState ? castState.volume : 0.6,
+    };
+    updatePlayerBar();
     const okCount = r.results ? r.results.filter((x) => x.ok).length : devs.length;
     const label = names.length <= 2 ? names.join(" + ") : names.length + " Geräte";
     toast(okCount === devs.length
@@ -704,32 +745,64 @@ async function castTo(devs, names, cur) {
   }
 }
 
-// Speaker transport: pause / resume / stop target the SPEAKER (the stored
-// device), not the local player.
-async function castCommand(cmd) {
+// Speaker transport: pause / resume / stop / volume target the SPEAKER (the
+// stored device), not the local player.
+async function castCommand(cmd, level) {
   if (!canCast || !castState) return;
   try {
-    await api("/dl/cast/command", {
-      method: "POST",
-      body: JSON.stringify({ cmd, devices: castState.devices }),
-    });
+    const body = { cmd, devices: castState.devices };
+    if (level != null) body.level = level;
+    await api("/dl/cast/command", { method: "POST", body: JSON.stringify(body) });
     if (cmd === "pause") castState.playing = false;
     else if (cmd === "resume") castState.playing = true;
     else if (cmd === "stop") castState = null;
-    updateCastBar();
+    else if (cmd === "volume" && level != null) castState.volume = level;
+    updatePlayerBar();
   } catch (e) {
     toast("Cast: " + e.message, true);
   }
 }
-$("cast-bar-play").addEventListener("click", () => {
-  if (!castState) return;
-  castCommand(castState.playing ? "pause" : "resume");
-});
-$("cast-bar-stop").addEventListener("click", () => castCommand("stop"));
-$("cast-bar-name").addEventListener("click", () => {
-  if (!castState) return;
-  openCastSheet({ id: castState.trackId, title: castState.title });
-});
+// Next/prev while casting re-cast the adjacent track of the cast context,
+// honoring shuffle/repeat (the speaker plays single tracks, so "advance" is a
+// re-cast, not a media-namespace next).
+function shuffleFor(ctx, fromIdx) {
+  const rest = [];
+  for (let i = 0; i < ctx.length; i++) if (i !== fromIdx) rest.push(i);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  return [fromIdx, ...rest];
+}
+function castStepIndex(dir) {
+  const ctx = castState.context, n = ctx.length;
+  if (n === 0) return -1;
+  if (n === 1) return player.repeat === "track" ? 0 : -1;
+  if (dir > 0) {
+    if (player.shuffle && castState.order) {
+      const p = castState.order.indexOf(castState.idx);
+      if (p >= 0 && p < n - 1) return castState.order[p + 1];
+      if (player.repeat === "context") { castState.order = shuffleFor(ctx, castState.idx); return castState.order[0]; }
+      return -1;
+    }
+    return castState.idx < n - 1 ? castState.idx + 1 : (player.repeat === "context" ? 0 : -1);
+  }
+  if (player.shuffle && castState.order) {
+    const p = castState.order.indexOf(castState.idx);
+    if (p > 0) return castState.order[p - 1];
+    return player.repeat === "context" ? castState.order[n - 1] : 0;
+  }
+  return castState.idx > 0 ? castState.idx - 1 : (player.repeat === "context" ? n - 1 : 0);
+}
+async function castStep(dir) {
+  if (dir > 0) leaveRepeatOne();
+  const idx = castStepIndex(dir);
+  if (idx < 0) { toast("Kein weiteres Lied in diesem Kontext", true); return; }
+  const t = castState.context[idx];
+  if (!t || t.id == null) { toast("Kein abspielbares Lied", true); return; }
+  castState.idx = idx;
+  await castTo(castState.devices, castState.names, t, castState.context, idx);
+}
 
 function closeCastSheet() { $("cast-sheet").classList.add("hidden"); }
 let castSheetCur = null; // the {id, title} of the track being cast
@@ -742,6 +815,11 @@ async function openCastSheet(cur) {
   list.innerHTML = "";
   hint.textContent = "Geräte werden gesucht …";
   if (send) { send.disabled = true; send.textContent = "Senden"; }
+  const stopBtn = $("cast-sheet-stop");
+  if (stopBtn) {
+    stopBtn.classList.toggle("hidden", !castState);
+    stopBtn.onclick = () => { castCommand("stop"); closeCastSheet(); };
+  }
   document.querySelectorAll("#cast-sheet [data-close]").forEach((b) => (b.onclick = closeCastSheet));
   sheet.classList.remove("hidden");
   let d;
@@ -796,7 +874,7 @@ async function openCastSheet(cur) {
     const pins = chosen.map((x) => x.addr);
     const names = chosen.map((x) => x.friendly || x.name || x.addr);
     closeCastSheet();
-    castTo(pins, names, castSheetCur);
+    castTo(pins, names, castSheetCur, castSheetCur.context, castSheetCur.idx);
   };
 }
 

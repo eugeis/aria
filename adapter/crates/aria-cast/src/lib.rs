@@ -313,6 +313,25 @@ impl CastSession {
         self.media_cmd("STOP").await
     }
 
+    /// Set the media session's volume (0.0–1.0) and mute state on the active
+    /// transport. Like the other session commands this needs the media app to
+    /// be running (a cast in progress); fired while nothing is playing it
+    /// surfaces as "no media app is running".
+    pub async fn set_volume(&mut self, level: f64, muted: bool) -> Result<(), CastError> {
+        let tid = self.ensure_transport().await?;
+        self.request(
+            proto::NS_MEDIA,
+            &tid,
+            &json!({
+                "type": "SET_VOLUME",
+                "volume": { "level": level.clamp(0.0, 1.0), "muted": muted }
+            }),
+            Duration::from_secs(6),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Open a virtual connection to `dest`. No reply is expected; a bad VC
     /// surfaces as a CLOSE on the next request.
     async fn virtual_connect(&mut self, dest: &str, conn_type: u32) -> Result<(), CastError> {

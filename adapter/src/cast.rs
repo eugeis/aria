@@ -357,7 +357,7 @@ pub(crate) async fn cast_command(state: &AppState, cmd: &str) -> Result<String, 
 
 #[derive(Deserialize)]
 struct CastCommandBody {
-    /// "pause" | "resume" (or "play") | "stop".
+    /// "pause" | "resume" (or "play") | "stop" | "volume".
     cmd: String,
     /// Target speaker (`ip:port` or mDNS name); defaults to the voice pin.
     #[serde(default)]
@@ -366,6 +366,12 @@ struct CastCommandBody {
     /// When present (and non-empty) it takes precedence over `device`.
     #[serde(default)]
     devices: Option<Vec<String>>,
+    /// cmd="volume": target level 0.0–1.0 (defaults to 0.5 when omitted).
+    #[serde(default)]
+    level: Option<f64>,
+    /// cmd="volume": mute flag (defaults to false).
+    #[serde(default)]
+    mute: Option<bool>,
 }
 
 /// Transport command (pause/resume/stop) to a specific speaker.
@@ -389,13 +395,15 @@ async fn handle_cast_command(
     }
     // Multi-speaker: send the command to every listed device in parallel.
     if let Some(devices) = body.devices.clone().filter(|d| !d.is_empty()) {
+        let level = body.level;
+        let mute = body.mute.unwrap_or(false);
         let mut futs = Vec::with_capacity(devices.len());
         for dev in &devices {
             let dev = dev.clone();
             let st = state.clone();
             let cmd = body.cmd.clone();
             futs.push(async move {
-                match cast_command_on(&st, &cmd, Some(dev.as_str())).await {
+                match cast_command_on(&st, &cmd, Some(dev.as_str()), level, mute).await {
                     Ok(friendly) => DeviceResult {
                         device: dev,
                         ok: true,
@@ -417,7 +425,15 @@ async fn handle_cast_command(
         let ok = results.iter().all(|r| r.ok);
         return Json(json!({ "ok": ok, "results": results })).into_response();
     }
-    match cast_command_on(&state, &body.cmd, body.device.as_deref()).await {
+    match cast_command_on(
+        &state,
+        &body.cmd,
+        body.device.as_deref(),
+        body.level,
+        body.mute.unwrap_or(false),
+    )
+    .await
+    {
         Ok(dev) => Json(json!({ "ok": true, "device": dev })).into_response(),
         Err(e) => Json(json!({ "ok": false, "error": e })).into_response(),
     }
@@ -429,6 +445,8 @@ pub(crate) async fn cast_command_on(
     state: &AppState,
     cmd: &str,
     device: Option<&str>,
+    level: Option<f64>,
+    mute: bool,
 ) -> Result<String, String> {
     let pin = device.map(str::to_string).or_else(|| state.cfg.cast.device.clone());
     let target = aria_cast::resolve(pin.as_deref(), DISCOVER_TIMEOUT)
@@ -441,6 +459,7 @@ pub(crate) async fn cast_command_on(
         "pause" => session.pause().await,
         "resume" | "play" => session.resume().await,
         "stop" => session.stop().await,
+        "volume" => session.set_volume(level.unwrap_or(0.5), mute).await,
         other => return Err(format!("unknown cast command: {other}")),
     };
     r.map_err(|e| e.to_string())?;
