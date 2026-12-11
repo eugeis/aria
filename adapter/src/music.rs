@@ -26,7 +26,7 @@ use crate::state::AppState;
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
-struct TrackView {
+pub(crate) struct TrackView {
     id: u64,
     title: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -56,7 +56,7 @@ fn kind_str(k: CollectionKind) -> &'static str {
     }
 }
 
-fn track_view(t: &aria_audio::Track) -> TrackView {
+pub(crate) fn track_view(t: &aria_audio::Track) -> TrackView {
     TrackView {
         id: t.id,
         title: t.title.clone(),
@@ -542,6 +542,11 @@ impl PlaylistStore {
                 })
             })
             .collect()
+    }
+
+    /// The playlist by id (visibility is the caller's to enforce).
+    pub fn get(&self, id: &str) -> Option<Playlist> {
+        self.lock().iter().find(|p| p.id == id).cloned()
     }
 
     /// The caller may SEE it: owner, group-shared, or admin.

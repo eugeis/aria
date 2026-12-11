@@ -20,6 +20,7 @@ use tracing_subscriber::EnvFilter;
 
 mod agent;
 mod cast;
+mod channels;
 mod config;
 mod enrich;
 mod google;
@@ -254,6 +255,7 @@ async fn run_serve(cfg: config::Config) -> anyhow::Result<()> {
         .route("/health", get(stream::handle_health))
         .merge(web::routes())
         .merge(cast::routes())
+        .merge(channels::routes())
         .merge(google::routes())
         .merge(music::routes())
         .merge(reorg::routes())

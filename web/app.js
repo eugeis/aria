@@ -337,7 +337,9 @@ function renderRail() {
 // position throttle lives in the bridge, not here).
 function msUpdate() {
   if (!window.MosaicMediaSession || !player.msMeta) return;
-  MosaicMediaSession.update({ ...player.msMeta, duration: player.audio.duration || 0 });
+  // Live streams report duration Infinity — the media session wants finite.
+  const dur = isFinite(player.audio.duration) ? player.audio.duration : 0;
+  MosaicMediaSession.update({ ...player.msMeta, duration: dur });
 }
 function msTrack(cur) {
   player.msMeta = {
@@ -522,6 +524,13 @@ function playerDuration() {
 player.audio.addEventListener("ended", () => playerNext(false));
 player.audio.addEventListener("loadedmetadata", msUpdate);
 player.audio.addEventListener("timeupdate", () => {
+  const live = player.context[player.idx]?.radio;
+  if (live) {
+    $("pp-fill").style.width = "100%";
+    $("pp-time").textContent = "🔴 LIVE";
+    if (window.MosaicMediaSession) MosaicMediaSession.tick(player.audio.currentTime);
+    return;
+  }
   const d = playerDuration();
   $("pp-fill").style.width = d ? `${(100 * player.audio.currentTime) / d}%` : "0%";
   $("pp-time").textContent = `${fmtDur(player.audio.currentTime)} / ${fmtDur(d)}`;
@@ -535,6 +544,8 @@ player.audio.addEventListener("timeupdate", () => {
   }
 });
 $("pp-bar").addEventListener("click", (e) => {
+  // A live stream has no seekable position.
+  if (player.context[player.idx]?.radio) return;
   const r = $("pp-bar").getBoundingClientRect();
   const d = playerDuration();
   if (d) player.audio.currentTime = ((e.clientX - r.left) / r.width) * d;
@@ -741,6 +752,144 @@ async function castPlaylistFirst(plId, title) {
   }
 }
 
+// ── channels (one-tap radio-style sources) ───────────────────────────────
+// The list comes from GET /dl/channels; each channel resolves to a live
+// stream or a queue (GET /dl/channels/{id}/queue). Tuning in adopts the
+// channel's mode: artist mixes shuffle + loop, playlists/albums play in order.
+let channels = [];
+let tunedChannel = null;
+const CH_GROUPS = [
+  ["radio", "📻 Radio"],
+  ["playlist", "≡ Playlists"],
+  ["artist", "🎤 Interpreten"],
+  ["album", "💿 Alben"],
+];
+const CH_ICONS = { radio: "📻", playlist: "≡", artist: "🎤", album: "💿" };
+
+async function loadChannels() {
+  const box = $("ch-groups");
+  box.innerHTML = `<p class="muted">Kanäle werden geladen …</p>`;
+  let r;
+  try {
+    r = await api("/dl/channels");
+  } catch (e) {
+    channels = [];
+    box.innerHTML = `<p class="muted">Kanäle nicht geladen: ${esc(e.message)}</p>`;
+    return;
+  }
+  channels = r.channels || [];
+  renderChannels();
+}
+
+function renderChannels() {
+  const box = $("ch-groups");
+  const q = ($("ch-q").value || "").trim().toLowerCase();
+  box.innerHTML = "";
+  let total = 0;
+  for (const [kind, label] of CH_GROUPS) {
+    let list = channels.filter((c) => c.kind === kind);
+    if (q) list = list.filter((c) => (c.name + " " + (c.sub || "")).toLowerCase().includes(q));
+    if (!list.length) continue;
+    total += list.length;
+    const sec = document.createElement("section");
+    sec.className = "ch-sec";
+    sec.innerHTML = `<h2 class="ch-sec-title">${label} <span class="muted">${list.length}</span></h2>`;
+    const rows = document.createElement("div");
+    rows.className = "ch-list";
+    list.forEach((ch) => rows.appendChild(chRow(ch, kind)));
+    sec.appendChild(rows);
+    box.appendChild(sec);
+  }
+  if (!total) box.innerHTML = `<p class="muted">${q ? "Kein Kanal gefunden." : "Keine Kanäle."}</p>`;
+}
+
+function chRow(ch, kind) {
+  const row = document.createElement("button");
+  row.className = "ch-row" + (tunedChannel === ch.id ? " on" : "");
+  row.innerHTML =
+    (ch.art_id
+      ? `<img class="ch-art" src="/art/${ch.art_id}" alt="" loading="lazy">`
+      : `<span class="ch-art ch-ph">${CH_ICONS[kind] || "♫"}</span>`) +
+    `<span class="ch-main"><b class="ch-name">${esc(ch.name)}</b><span class="ch-sub">${esc(ch.sub || "")}</span></span>` +
+    `<span class="ch-cast cast-btn" title="Auf Google Home senden">📡</span>`;
+  row.addEventListener("click", (e) => {
+    if (e.target.closest(".ch-cast")) castChannel(ch);
+    else playChannel(ch);
+  });
+  return row;
+}
+
+function stopCastQuiet() {
+  if (!castState) return;
+  const st = castState;
+  castState = null;
+  stopCastPoll();
+  updateCastBtn();
+  api("/dl/cast/command", { method: "POST", body: JSON.stringify({ cmd: "stop", devices: st.devices }) }).catch(() => {});
+}
+
+async function playChannel(ch) {
+  let r;
+  try {
+    r = await api(`/dl/channels/${encodeURIComponent(ch.id)}/queue`);
+  } catch (e) {
+    return toast("Kanal nicht geladen: " + e.message, true);
+  }
+  tunedChannel = ch.id;
+  renderChannels();
+  stopCastQuiet();
+  if (r.kind === "radio") return tuneRadioLocal(r.url, r.name);
+  const tracks = r.tracks || [];
+  if (!tracks.length) return toast("Keine Titel in diesem Kanal", true);
+  player.shuffle = !!r.shuffle;
+  player.repeat = r.shuffle ? "context" : "off";
+  syncTransportButtons();
+  await playContext(tracks, 0);
+}
+
+async function tuneRadioLocal(url, name) {
+  // Live stream: /dl/play only streams library files by id, so the <audio>
+  // gets the URL directly (no context queue behind it).
+  player.context = [{ id: null, title: name, artist: "Radio", radio: true }];
+  player.idx = 0;
+  player.shuffle = false;
+  player.repeat = "off";
+  player.order = null;
+  syncTransportButtons();
+  const artBox = $("player-art");
+  artBox.classList.remove("has-art");
+  artBox.textContent = "📻";
+  try {
+    msTrack({ title: name, artist: "Radio" });
+    renderRail();
+    player.audio.src = url;
+    await player.audio.play();
+  } catch (e) {
+    toast("Radio läuft nicht an: " + e.message, true);
+  }
+  updatePlayerBar();
+}
+
+async function castChannel(ch) {
+  if (!canCast) return;
+  let r;
+  try {
+    r = await api(`/dl/channels/${encodeURIComponent(ch.id)}/queue`);
+  } catch (e) {
+    return toast("Kanal nicht geladen: " + e.message, true);
+  }
+  tunedChannel = ch.id;
+  renderChannels();
+  if (r.kind === "radio") {
+    openCastSheet({ id: null, title: r.name, radio: { url: r.url, name: r.name }, context: [], idx: -1 });
+    return;
+  }
+  const tracks = r.tracks || [];
+  if (!tracks.length) return toast("Keine Titel in diesem Kanal", true);
+  openCastSheet({ id: tracks[0].id, title: tracks[0].title, context: tracks, idx: 0 });
+}
+$("ch-q").addEventListener("input", renderChannels);
+
 // The player's 📡 button: cast the current track (same picker flow); while
 // casting it re-opens the picker on the cast context (change/stop target).
 $("pp-cast").addEventListener("click", () => {
@@ -758,22 +907,23 @@ $("pp-cast").addEventListener("click", () => {
 // per-device results, so a partially failed cast still says how many landed.
 async function castTo(devs, names, cur, context, idx) {
   try {
+    const radio = !!cur.radio;
     const r = await api("/dl/cast", {
       method: "POST",
-      body: JSON.stringify({ track_id: cur.id, devices: devs }),
+      body: JSON.stringify(radio ? { radio: cur.radio, devices: devs } : { track_id: cur.id, devices: devs }),
     });
     castDevices = devs.slice();
     saveCastDevices();
     updateCastBtn();
     // Avoid double playback: the speakers now play, so pause the browser.
     player.audio.pause();
-    const ctx = context && context.length ? context : [cur];
-    const i = idx != null && idx >= 0 && idx < ctx.length ? idx : 0;
+    const ctx = radio ? [] : context && context.length ? context : [cur];
+    const i = radio ? -1 : idx != null && idx >= 0 && idx < ctx.length ? idx : 0;
     castState = {
-      devices: devs.slice(), names: names.slice(), playing: true,
-      trackId: cur.id, title: cur.title || "?",
+      devices: devs.slice(), names: names.slice(), playing: true, radio,
+      trackId: cur.id ?? null, title: cur.title || "?",
       context: ctx, idx: i,
-      order: player.shuffle ? shuffleFor(ctx, i) : null,
+      order: !radio && player.shuffle ? shuffleFor(ctx, i) : null,
       volume: castState ? castState.volume : 0.6,
     };
     updatePlayerBar();
@@ -796,6 +946,15 @@ async function pollCastStatus() {
     const r = await api("/dl/cast/status", { method: "POST", body: JSON.stringify({ devices: castState.devices }) });
     if (!r || !r.ok || !r.status || !castState) return;
     const st = r.status;
+    if (castState.radio) {
+      castState.playing = st.player_state === "PLAYING";
+      const fill = $("pp-fill");
+      if (fill) fill.style.width = "100%";
+      const t = $("pp-time");
+      if (t) t.textContent = "🔴 LIVE";
+      updatePlayerBar();
+      return;
+    }
     const cur = castState.context?.[castState.idx];
     const known = cur && cur.duration_ms ? cur.duration_ms / 1000 : 0;
     const dur = st.duration > 0 ? st.duration : known;
@@ -869,6 +1028,7 @@ function castStepIndex(dir) {
   return castState.idx > 0 ? castState.idx - 1 : (player.repeat === "context" ? n - 1 : 0);
 }
 async function castStep(dir) {
+  if (castState?.radio) return toast("Radio: kein Nächstes oder Voriges", true);
   if (dir > 0) leaveRepeatOne();
   const idx = castStepIndex(dir);
   if (idx < 0) { toast("Kein weiteres Lied in diesem Kontext", true); return; }
@@ -1637,8 +1797,9 @@ let currentTool = "queue";
 // Every view is a real URL: deep links + refresh land on it (the server
 // serves the shell), back/forward walk the views (the MosaicRouter part),
 // and the SSO login returns to the current view (next=<path>).
-const VIEW_PATHS = { home: "/", search: "/search", playlists: "/playlists", ask: "/ask", tools: "/tools", admin: "/admin" };
+const VIEW_PATHS = { home: "/", channels: "/channels", search: "/search", playlists: "/playlists", ask: "/ask", tools: "/tools", admin: "/admin" };
 MosaicRouter.on("/", () => showView("home"));
+MosaicRouter.on("/channels", () => showView("channels"));
 MosaicRouter.on("/search", () => showView("search"));
 MosaicRouter.on("/playlists", () => showView("playlists"));
 MosaicRouter.on("/ask", () => showView("ask"));
@@ -1664,6 +1825,8 @@ function showView(name) {
   if (name === "search") {
     if (!searchHits.length) doSearch();
     $("search-q").focus();
+  } else if (name === "channels") {
+    loadChannels();
   } else if (name === "playlists") {
     loadRecent();
   } else if (name === "tools") {

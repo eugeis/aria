@@ -100,6 +100,14 @@
       </div>
     </section>
 
+    <!-- CHANNELS (radio-style one-tap sources: radio / playlists / artists / albums) -->
+    <section id="view-channels" class="view">
+      <div class="ch-head">
+        <input id="ch-q" type="text" placeholder="Kanal suchen …" autocomplete="off">
+      </div>
+      <div id="ch-groups"></div>
+    </section>
+
     <!-- TOOLS (downloads, offline, organizer, sounds, youtube, enrichment) -->
     <section id="view-tools" class="view">
       <nav class="tool-tabs" id="tool-tabs">
@@ -346,6 +354,7 @@
       </div>
       <div class="nav-grid">
         <button data-view="home" class="nav-item"><span class="nav-ic">♫</span><span class="nav-label">Medien</span></button>
+        <button data-view="channels" class="nav-item"><span class="nav-ic">📻</span><span class="nav-label">Kanäle</span></button>
         <button data-view="search" class="nav-item"><span class="nav-ic">⌕</span><span class="nav-label">Suche</span></button>
         <button data-view="playlists" class="nav-item"><span class="nav-ic">≡</span><span class="nav-label">Playlists <span id="pl-count" class="count hidden">0</span></span></button>
         <button data-view="ask" class="nav-item"><span class="nav-ic">✦</span><span class="nav-label">Fragen</span></button>

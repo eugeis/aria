@@ -154,14 +154,24 @@ async fn handle_devices(State(state): State<Arc<AppState>>, headers: HeaderMap) 
     .into_response()
 }
 
+#[derive(Deserialize, Clone)]
+struct RadioCast {
+    url: String,
+    name: String,
+}
+
 #[derive(Deserialize)]
 struct CastBody {
-    track_id: u64,
+    #[serde(default)]
+    track_id: Option<u64>,
     device: Option<String>,
     /// Multi-speaker: cast to every listed device (`ip:port` pins) at once.
     /// When present (and non-empty) it takes precedence over `device`.
     #[serde(default)]
     devices: Option<Vec<String>>,
+    /// A live stream (radio channel) instead of a library track.
+    #[serde(default)]
+    radio: Option<RadioCast>,
 }
 
 /// Per-device outcome of a multi-speaker cast/command.
@@ -215,10 +225,58 @@ async fn handle_cast(
         )
             .into_response();
     }
+    if let Some(radio) = body.radio.clone() {
+        if let Some(devices) = body.devices.clone().filter(|d| !d.is_empty()) {
+            let mut futs = Vec::with_capacity(devices.len());
+            for dev in &devices {
+                let dev = dev.clone();
+                let st = state.clone();
+                let url = radio.url.clone();
+                let name = radio.name.clone();
+                futs.push(async move {
+                    match cast_radio(&st, &url, &name, Some(dev.as_str())).await {
+                        Ok(t) => DeviceResult {
+                            device: dev,
+                            ok: true,
+                            friendly: Some(t.friendly),
+                            addr: Some(t.addr.to_string()),
+                            error: None,
+                        },
+                        Err(e) => DeviceResult {
+                            device: dev,
+                            ok: false,
+                            friendly: None,
+                            addr: None,
+                            error: Some(e),
+                        },
+                    }
+                });
+            }
+            let results = futures_util::future::join_all(futs).await;
+            let ok = results.iter().all(|r| r.ok);
+            return Json(json!({ "ok": ok, "results": results })).into_response();
+        }
+        return match cast_radio(&state, &radio.url, &radio.name, body.device.as_deref()).await {
+            Ok(t) => Json(json!({
+                "ok": true,
+                "device": t.friendly,
+                "model": t.model,
+                "addr": t.addr.to_string(),
+            }))
+            .into_response(),
+            Err(e) => Json(json!({ "ok": false, "error": e })).into_response(),
+        };
+    }
+    let Some(track_id) = body.track_id else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "track_id or radio required" })),
+        )
+            .into_response();
+    };
     // Multi-speaker: cast to every listed device in parallel, report
     // per-device results. The recent record happens once for the play.
     if let Some(devices) = body.devices.clone().filter(|d| !d.is_empty()) {
-        let track_id = body.track_id;
         let mut futs = Vec::with_capacity(devices.len());
         for dev in &devices {
             let dev = dev.clone();
@@ -247,9 +305,9 @@ async fn handle_cast(
         let ok = results.iter().all(|r| r.ok);
         return Json(json!({ "ok": ok, "results": results })).into_response();
     }
-    match cast_track(&state, body.track_id, body.device.as_deref()).await {
+    match cast_track(&state, track_id, body.device.as_deref()).await {
         Ok(t) => {
-            record_cast_play(&state, &u, body.track_id);
+            record_cast_play(&state, &u, track_id);
             Json(json!({
                 "ok": true,
                 "device": t.friendly,
@@ -316,11 +374,16 @@ pub(crate) async fn cast_track(
 }
 
 /// Cast an internet-radio stream directly to the speaker (no library token).
-pub(crate) async fn cast_radio(state: &AppState, url: &str, name: &str) -> Result<String, String> {
+pub(crate) async fn cast_radio(
+    state: &AppState,
+    url: &str,
+    name: &str,
+    device: Option<&str>,
+) -> Result<aria_cast::CastTarget, String> {
     if !state.cfg.cast.enabled {
         return Err("cast is disabled in config".to_string());
     }
-    let pin = state.cfg.cast.device.clone();
+    let pin = device.map(str::to_string).or_else(|| state.cfg.cast.device.clone());
     let target = aria_cast::resolve(pin.as_deref(), DISCOVER_TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;
@@ -331,7 +394,7 @@ pub(crate) async fn cast_radio(state: &AppState, url: &str, name: &str) -> Resul
         .play_stream(url, "audio/mpeg", name, name)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(target.friendly)
+    Ok(target)
 }
 
 /// Send a transport command (pause/resume/stop) to the current speaker.

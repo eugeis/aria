@@ -163,7 +163,7 @@ async fn handle_google_play(state: &Arc<AppState>, device: &str, query: Option<S
             }
         }
         Some(PlayTarget::Radio { name, url }) => {
-            match crate::cast::cast_radio(state, &url, &name).await {
+            match crate::cast::cast_radio(state, &url, &name, None).await {
                 Ok(_) => GoogleResponse::new(format!("Spielt Radio: {name}.")),
                 Err(e) => GoogleResponse::new(format!("Leider klappt das Casting nicht: {e}")),
             }
@@ -209,6 +209,20 @@ pub(crate) async fn resolve_play_target(state: &AppState, device: &str, query: &
     }
     if let Some((name, url)) = match_radio(&state.cfg.radio, &q) {
         return Some(PlayTarget::Radio { name, url });
+    }
+    // Named channel (artist mix / playlist / album) — the speaker path plays
+    // a single track, so it casts the channel's first track.
+    if let Some(ch) = crate::channels::match_channel_name(state, "admin", true, &q) {
+        if let Some(target) = crate::channels::resolve_channel(state, "admin", true, &ch.id) {
+            match target {
+                crate::channels::ChannelTarget::Radio { name, url } => {
+                    return Some(PlayTarget::Radio { name, url });
+                }
+                crate::channels::ChannelTarget::Queue { ids, .. } => {
+                    return ids.first().copied().map(PlayTarget::Track);
+                }
+            }
+        }
     }
     if let Some(t) = match deterministic_play(state, device, &q) {
         DeterministicPlay::Queue(ids) => ids.first().copied().map(PlayTarget::Track),
@@ -347,6 +361,14 @@ async fn handle_play_music(state: &Arc<AppState>, device: &str, query: Option<St
     // 1) Radio preset?
     if let Some((name, url)) = match_radio(&state.cfg.radio, &q) {
         return start_radio(state, device, url, name);
+    }
+
+    // 1b) Named channel (artist mix / playlist / album) — exact name match,
+    //     radio-style (artist mixes shuffle + loop; playlists/albums in order).
+    if let Some(ch) = crate::channels::match_channel_name(state, "admin", true, &q) {
+        if let Some(resp) = play_channel(state, device, &ch.id) {
+            return resp;
+        }
     }
 
     // 2) Deterministic resolution over the in-memory library (sync — the
@@ -658,6 +680,29 @@ fn play_queue(state: &Arc<AppState>, device: &str, ids: Vec<u64>) -> Response {
         p.start_queue(ids);
     }
     start_file(state, device, first, 0, None)
+}
+
+/// Tune the device into a channel: live radio, or a queue. Artist mixes play
+/// radio-style (shuffled + looping); playlists and albums play in order.
+fn play_channel(state: &Arc<AppState>, device: &str, channel_id: &str) -> Option<Response> {
+    let target = crate::channels::resolve_channel(state, "admin", true, channel_id)?;
+    match target {
+        crate::channels::ChannelTarget::Radio { name, url } => {
+            Some(start_radio(state, device, url, name))
+        }
+        crate::channels::ChannelTarget::Queue { ids, shuffle, .. } => {
+            let ids = if shuffle { shuffled(ids) } else { ids };
+            let first = ids.first().copied()?;
+            {
+                let mut players = state.player();
+                let p = players.entry(device.to_string()).or_default();
+                p.start_queue(ids);
+                p.shuffle = shuffle;
+                p.repeat = if shuffle { Repeat::All } else { Repeat::Off };
+            }
+            Some(start_file(state, device, first, 0, None))
+        }
+    }
 }
 
 /// Issue a token, update player state, and build the Play response.
