@@ -256,6 +256,24 @@ model_registry:
     model: deepseek/deepseek-v4-flash
     base_url: "https://openrouter.ai/api/v1"
     chat: true
+  - name: gpt4o
+    about: "OpenRouter chat (openai/gpt-4o) — strong grounded extraction; a step above the flash model."
+    provider: CHAT
+    model: openai/gpt-4o
+    base_url: "https://openrouter.ai/api/v1"
+    chat: true
+  - name: gpt5
+    about: "OpenRouter chat (openai/gpt-5) — the strongest available on this key; higher cost, for the hardest reasoning."
+    provider: CHAT
+    model: openai/gpt-5
+    base_url: "https://openrouter.ai/api/v1"
+    chat: true
+  - name: deepseekv3
+    about: "OpenRouter chat (deepseek/deepseek-chat-v3-0324) — the non-flash DeepSeek general model."
+    provider: CHAT
+    model: deepseek/deepseek-chat-v3-0324
+    base_url: "https://openrouter.ai/api/v1"
+    chat: true
 
 persistence:
   backend: sqlite
