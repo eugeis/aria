@@ -1225,7 +1225,7 @@ body.offline-mode .searchbox input { border-color: #7a5f22; }
   padding-bottom: var(--bottom-stack-h, 0px);
 }
 .ask-head {
-  display: flex; align-items: center; gap: 10px; flex: 0 0 auto;
+  display: flex; align-items: center; gap: 10px; flex: 0 0 auto; flex-wrap: wrap;
   padding: 10px 14px; border-bottom: 1px solid var(--line);
 }
 .ask-head h2 { margin: 0; font-size: 16px; font-weight: 700; flex: 1; }
@@ -1233,6 +1233,22 @@ body.offline-mode .searchbox input { border-color: #7a5f22; }
   background: var(--panel2); color: var(--text); border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 8px; font-size: 13px; max-width: 160px;
 }
+#ask-model { max-width: 120px; }
+.ask-via { margin-top: 6px; font-size: 11px; color: var(--muted); }
+.ask-models-admin {
+  flex: 0 0 auto; padding: 8px 14px; border-bottom: 1px solid var(--line);
+  background: var(--panel); font-size: 13px;
+}
+.ask-models-admin summary { cursor: pointer; color: var(--muted); font-weight: 600; user-select: none; }
+.ask-am-row { margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ask-am-row select {
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 8px; font-size: 13px;
+}
+.ask-am-hint { margin: 10px 0 4px; font-size: 12px; color: var(--muted); }
+.ask-am-chk { display: flex; align-items: center; gap: 6px; margin: 4px 0; cursor: pointer; }
+.ask-am-actions { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.ask-am-status { font-size: 12px; color: var(--muted); }
 .ask-opts {
   width: 34px; height: 34px; flex: 0 0 auto; border-radius: 9px; border: 1px solid var(--line);
   background: var(--panel); color: var(--text); font-size: 16px; cursor: pointer;

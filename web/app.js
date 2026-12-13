@@ -2063,10 +2063,12 @@ const ASK_PERSONAS = [
   { name: "predigt", label: "Predigt (Forschung)" },
   { name: "mediathek", label: "Mediathek (Katalog)" },
 ];
-let askMsgs = [];   // {role, text, react, sources}
+let askMsgs = [];   // {role, text, react, sources, model}
 let askBusy = false;
 let askFiles = [];  // {name, id} (the ADR 0178 upload ids)
 let askToolDefs = null;
+let askModels = null; // ADR 0184: {catalog, default, selectable} from /api/chat-models
+const ASK_MODEL_LS = "mosaic_aide_model"; // one user preference, shared with the /aide framework page
 
 function srcLabel(meta) {
   if (!meta) return "Quelle";
@@ -2083,10 +2085,11 @@ function askRender() {
     if (m.role === "system") return `<div class="msg system">${esc(m.text)}</div>`;
     const react = m.react.length ? `<div class="react-plan-wrap">${window.AskMd.renderPlan(m.react)}</div>` : "";
     const text = `<div class="msg-text">${m.text ? window.AskMd.renderMarkdown(m.text) : '<span class="muted">denke nach …</span>'}</div>`;
+    const via = m.model ? `<div class="ask-via">via ${esc(m.model)}</div>` : "";
     const sources = (m.sources || []).map((s, i) =>
       `<span class="src"><span class="src-ref">[${i + 1}]</span> ${esc(srcLabel(s.meta))}${s.quote ? `<span class="src-quote"> — ${esc(String(s.quote).slice(0, 140))}</span>` : ""}</span>`
     ).join("");
-    return `<div class="msg assistant">${react}${text}${sources ? `<div class="sources">${sources}</div>` : ""}</div>`;
+    return `<div class="msg assistant">${react}${text}${via}${sources ? `<div class="sources">${sources}</div>` : ""}</div>`;
   }).join("");
   log.scrollTop = log.scrollHeight;
 }
@@ -2119,6 +2122,7 @@ async function askOnSse(res, m) {
             if (d.answer) m.text = d.answer;
             if (Array.isArray(d.sources) && d.sources.length) m.sources = d.sources;
             if (!m.react.length && Array.isArray(d.react_trace)) m.react = d.react_trace;
+            if (d.model) m.model = d.model;
           } catch (e) {}
         }
         ev = "message";
@@ -2141,6 +2145,8 @@ async function askSend() {
     const body = { query: q, stream: true, top_k: 5, agent: true };
     const persona = $("ask-persona").value;
     if (persona) body.persona = persona;
+    const model = $("ask-model").value;
+    if (model) body.model = model;
     if (askFiles.length) body.files = askFiles.map((f) => f.id);
     const tools = [...document.querySelectorAll("#ask-tools input:checked")].map((c) => c.value);
     if (tools.length) body.tools = tools; // empty = all tools (ADR 0178)
@@ -2188,8 +2194,60 @@ async function askLoadTools() {
     ? askToolDefs.map((t) => `<label class="tool-chk"><input type="checkbox" value="${esc(t.name)}"> ${esc(t.name)}${t.about ? ` <span class="muted">— ${esc(t.about)}</span>` : ""}</label>`).join("")
     : '<span class="muted">Keine Werkzeuge deklariert.</span>';
 }
+async function askLoadModels() {
+  try {
+    const cfg = await api("/api/chat-models");
+    if (!cfg || !Array.isArray(cfg.selectable) || !cfg.selectable.length) return;
+    askModels = cfg;
+    const sel = $("ask-model");
+    sel.innerHTML =
+      `<option value="">App-Standard</option>` +
+      cfg.selectable.map((m) => `<option value="${m}">${m}</option>`).join("");
+    let saved = "";
+    try { saved = localStorage.getItem(ASK_MODEL_LS) || ""; } catch (e) {}
+    sel.value = cfg.selectable.includes(saved) ? saved : "";
+    sel.classList.remove("hidden");
+    askRenderModelsAdmin(cfg);
+  } catch (e) { /* no session / feature off: the picker stays hidden */ }
+}
+function askRenderModelsAdmin(cfg) {
+  if (!window.__me || window.__me.role !== "admin") return;
+  const box = $("ask-models-admin");
+  const cat = Array.isArray(cfg.catalog) ? cfg.catalog : [];
+  const names = cat.map((m) => m.name);
+  const def = cfg.default && names.includes(cfg.default) ? cfg.default : "";
+  const selSet = new Set(cfg.selectable || []);
+  box.innerHTML =
+    `<details>` +
+      `<summary>Chat-Modelle (Admin)</summary>` +
+      `<div class="ask-am-row">Standard für alle: ` +
+        `<select id="am-default"><option value="">(keiner: der Router entscheidet)</option>` +
+        cat.map((m) => `<option value="${m.name}"${m.name === def ? " selected" : ""}>${m.name}</option>`).join("") +
+        `</select></div>` +
+      `<div class="ask-am-hint">Wählbar für Benutzer:</div>` +
+      cat.map((m) => `<label class="ask-am-chk"><input type="checkbox" class="am-sel" value="${m.name}"${selSet.has(m.name) ? " checked" : ""}> ${m.name}</label>`).join("") +
+      `<div class="ask-am-actions"><button type="button" id="am-save" class="ask-new">Speichern</button><span class="ask-am-status" id="am-status"></span></div>` +
+    `</details>`;
+  box.classList.remove("hidden");
+  $("am-save").addEventListener("click", async () => {
+    const st = $("am-status");
+    const d = $("am-default").value;
+    const s = [...document.querySelectorAll(".am-sel:checked")].map((c) => c.value);
+    if (!s.length) { st.textContent = "Mindestens ein Modell wählen."; return; }
+    if (d && !s.includes(d)) { st.textContent = "Der Standard muss ein wählbares Modell sein."; return; }
+    try {
+      await api("/api/admin/chat-models", { method: "POST", body: JSON.stringify({ default: d || null, selectable: s }) });
+      st.textContent = "Gespeichert.";
+      await askLoadModels();
+    } catch (e) { st.textContent = `Fehler: ${e.message}`; }
+  });
+}
 function askWire() {
   $("ask-persona").innerHTML = ASK_PERSONAS.map((p) => `<option value="${p.name}">${p.label}</option>`).join("");
+  $("ask-model").addEventListener("change", () => {
+    try { localStorage.setItem(ASK_MODEL_LS, $("ask-model").value); } catch (e) {}
+  });
+  askLoadModels();
   $("ask-send").addEventListener("click", askSend);
   $("ask-text").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); askSend(); }
