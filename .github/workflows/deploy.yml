@@ -198,11 +198,11 @@ jobs:
 
       - name: Deploy the Helm chart
         env:
-          CHART: "$RUNNER_TEMP/aria-rendered/deploy/li7/helm"
           IMAGE: "mosaic/aria:${{ steps.imagetag.outputs.tag }}"
           CHAT_BASE_URL: ${{ inputs.chat_base_url }}
         run: |
           set -euo pipefail
+          CHART="$RUNNER_TEMP/aria-rendered/deploy/li7/helm"
           chat_args=()
           if [ -n "$CHAT_BASE_URL" ]; then
             chat_args+=(--set "env.MOAIC_CHAT_BASE_URL=$CHAT_BASE_URL")
