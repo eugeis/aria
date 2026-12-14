@@ -49,7 +49,9 @@ env:
   CARGO_TERM_COLOR: always
   KUBECONFIG: /home/ee/.kube/config
   # Keep in lockstep with .github/workflows/ci.yml (the pinned generator).
-  MOSAIC_REV: 7fad02102207fd440697fa64838a828e07c824e1
+  # Bumped to the current main (ADR 0184 chat models + the raw-docs /doc fix);
+  # ci.yml had drifted behind this one, which is what broke the ADR 0184 tessera.
+  MOSAIC_REV: b1fbd144eebc978a7b043e0c3528838633191765
   NAMESPACE: aria
   RELEASE: aria
   HOST: aria.eisler-systems.de

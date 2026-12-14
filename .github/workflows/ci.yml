@@ -11,8 +11,10 @@ env:
   # emitted app surface changes and re-verify the render + e2e. This carries
   # the MCP-client env-bound bearer auth (`app.mcp.servers[].auth_env` —
   # needed to consume the bible app's protected /mcp) + the workflow agent
-  # node's `system` prompt prop (the voice persona).
-  MOSAIC_REV: 640951738c83ddb95d04fe0d41ea4ed4ef2b298c
+  # node's `system` prompt prop (the voice persona). Bumped to the current
+  # main (lockstep with deploy.yml): the ADR 0184 chat-model entries added in
+  # 4da8f44 (`provider: CHAT`, `chat: true`) are rejected by older revisions.
+  MOSAIC_REV: b1fbd144eebc978a7b043e0c3528838633191765
 
 jobs:
   brain:
