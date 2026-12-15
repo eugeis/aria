@@ -14,10 +14,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::state::AppState;
-use crate::web::{denied, authorized};
+use crate::web::{authorized, denied};
 
 /// How long to wait for mDNS responders when listing / casting.
 const DISCOVER_TIMEOUT: Duration = Duration::from_secs(4);
@@ -40,20 +40,20 @@ fn iam_state_path() -> String {
 /// document. Pure over the value so the grant logic is unit-testable.
 fn roles_from_iam(sub: &str, v: &Value) -> Vec<String> {
     let groups = v.get("groups").and_then(|g| g.as_object());
-    let Some(user) = v
-        .get("users")
-        .and_then(|u| u.as_object())
-        .and_then(|m| {
-            m.values()
-                .find(|u| u.get("username").and_then(|x| x.as_str()) == Some(sub))
-        })
-    else {
+    let Some(user) = v.get("users").and_then(|u| u.as_object()).and_then(|m| {
+        m.values()
+            .find(|u| u.get("username").and_then(|x| x.as_str()) == Some(sub))
+    }) else {
         return Vec::new();
     };
     let mut roles: Vec<String> = user
         .get("roles")
         .and_then(|r| r.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
     if let Some(gids) = user.get("groups").and_then(|g| g.as_array()) {
         for gid_val in gids {
@@ -109,7 +109,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/dl/cast", post(handle_cast))
         .route("/dl/cast/command", post(handle_cast_command))
         .route("/dl/cast/status", post(handle_cast_status))
-    }
+}
 
 /// List the Google Cast devices on the LAN (read-only; works even when casting
 /// is disabled, so setup can find the speaker's name to pin). Gated to cast
@@ -327,7 +327,9 @@ pub(crate) async fn cast_track(
 ) -> Result<aria_cast::CastTarget, String> {
     let (title, artist, album, path, format, bitrate, playable) = {
         let lib = state.library.read().unwrap();
-        let t = lib.get(track_id).ok_or_else(|| "track not found".to_string())?;
+        let t = lib
+            .get(track_id)
+            .ok_or_else(|| "track not found".to_string())?;
         (
             t.title.clone(),
             t.artist.clone(),
@@ -359,7 +361,9 @@ pub(crate) async fn cast_track(
         },
     );
     let url = aria_cast::stream_url(state.cfg.cast_base_url(), &token);
-    let pin = device.map(str::to_string).or_else(|| state.cfg.cast.device.clone());
+    let pin = device
+        .map(str::to_string)
+        .or_else(|| state.cfg.cast.device.clone());
     aria_cast::CastSession::play_on(
         pin.as_deref(),
         DISCOVER_TIMEOUT,
@@ -383,7 +387,9 @@ pub(crate) async fn cast_radio(
     if !state.cfg.cast.enabled {
         return Err("cast is disabled in config".to_string());
     }
-    let pin = device.map(str::to_string).or_else(|| state.cfg.cast.device.clone());
+    let pin = device
+        .map(str::to_string)
+        .or_else(|| state.cfg.cast.device.clone());
     let target = aria_cast::resolve(pin.as_deref(), DISCOVER_TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;
@@ -554,7 +560,9 @@ pub(crate) async fn cast_command_on(
     level: Option<f64>,
     mute: bool,
 ) -> Result<String, String> {
-    let pin = device.map(str::to_string).or_else(|| state.cfg.cast.device.clone());
+    let pin = device
+        .map(str::to_string)
+        .or_else(|| state.cfg.cast.device.clone());
     let target = aria_cast::resolve(pin.as_deref(), DISCOVER_TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;
@@ -573,8 +581,13 @@ pub(crate) async fn cast_command_on(
 }
 
 /// Query a speaker's media position (for the cast progress display).
-pub(crate) async fn cast_status_on(state: &AppState, device: Option<&str>) -> Result<Value, String> {
-    let pin = device.map(str::to_string).or_else(|| state.cfg.cast.device.clone());
+pub(crate) async fn cast_status_on(
+    state: &AppState,
+    device: Option<&str>,
+) -> Result<Value, String> {
+    let pin = device
+        .map(str::to_string)
+        .or_else(|| state.cfg.cast.device.clone());
     let target = aria_cast::resolve(pin.as_deref(), DISCOVER_TIMEOUT)
         .await
         .map_err(|e| e.to_string())?;
@@ -605,7 +618,11 @@ mod cast_perm_tests {
             json!({"usr-anna": {"username": "anna", "roles": ["editor", "caster"], "groups": []}}),
             json!({}),
         );
-        assert!(roles_from_iam("anna", &v).iter().any(|r| CAST_ROLES.contains(&r.as_str())));
+        assert!(
+            roles_from_iam("anna", &v)
+                .iter()
+                .any(|r| CAST_ROLES.contains(&r.as_str()))
+        );
     }
 
     #[test]
@@ -614,7 +631,11 @@ mod cast_perm_tests {
             json!({"usr-anna": {"username": "anna", "roles": ["editor"], "groups": []}}),
             json!({}),
         );
-        assert!(!roles_from_iam("anna", &v).iter().any(|r| CAST_ROLES.contains(&r.as_str())));
+        assert!(
+            !roles_from_iam("anna", &v)
+                .iter()
+                .any(|r| CAST_ROLES.contains(&r.as_str()))
+        );
     }
 
     #[test]
@@ -623,7 +644,11 @@ mod cast_perm_tests {
             json!({"usr-anna": {"username": "anna", "roles": ["editor"], "groups": ["g-cast"]}}),
             json!({"g-cast": {"roles": ["caster"]}}),
         );
-        assert!(roles_from_iam("anna", &v).iter().any(|r| CAST_ROLES.contains(&r.as_str())));
+        assert!(
+            roles_from_iam("anna", &v)
+                .iter()
+                .any(|r| CAST_ROLES.contains(&r.as_str()))
+        );
     }
 
     #[test]
@@ -632,7 +657,11 @@ mod cast_perm_tests {
             json!({"usr-admin": {"username": "admin", "roles": ["admin"], "groups": []}}),
             json!({}),
         );
-        assert!(roles_from_iam("admin", &v).iter().any(|r| CAST_ROLES.contains(&r.as_str())));
+        assert!(
+            roles_from_iam("admin", &v)
+                .iter()
+                .any(|r| CAST_ROLES.contains(&r.as_str()))
+        );
     }
 
     #[test]
@@ -661,6 +690,10 @@ mod cast_perm_tests {
         std::fs::write(&path, body).unwrap();
         let roles = effective_roles_at("anna", path.to_str().unwrap()).unwrap();
         assert!(roles.iter().any(|r| CAST_ROLES.contains(&r.as_str())));
-        assert!(effective_roles_at("ghost", path.to_str().unwrap()).unwrap().is_empty());
+        assert!(
+            effective_roles_at("ghost", path.to_str().unwrap())
+                .unwrap()
+                .is_empty()
+        );
     }
 }

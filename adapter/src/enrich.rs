@@ -9,14 +9,14 @@
 //! asks for ≤1 request/second — a single global gate enforces the pace.
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::HeaderMap;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::http::StatusCode;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MB_BASE: &str = "https://musicbrainz.org/ws/2";
@@ -120,21 +120,30 @@ impl EnrichState {
             }
         }
         if !entry.art_b64.is_empty() {
-            let ext = if entry.art_mime.contains("png") { "png" } else { "jpg" };
-            let file = self
-                .data_dir
-                .join("covers")
-                .join(format!("{}.{}", sanitize_name(&entry.key), ext));
+            let ext = if entry.art_mime.contains("png") {
+                "png"
+            } else {
+                "jpg"
+            };
+            let file =
+                self.data_dir
+                    .join("covers")
+                    .join(format!("{}.{}", sanitize_name(&entry.key), ext));
             if let Ok(bytes) = base64_decode(&entry.art_b64) {
                 std::fs::write(&file, bytes).ok();
             }
         }
         if !entry.art_artist_b64.is_empty() {
-            let ext = if entry.art_artist_mime.contains("png") { "png" } else { "jpg" };
-            let file = self
-                .data_dir
-                .join("covers")
-                .join(format!("{}_artist.{}", sanitize_name(&entry.key), ext));
+            let ext = if entry.art_artist_mime.contains("png") {
+                "png"
+            } else {
+                "jpg"
+            };
+            let file = self.data_dir.join("covers").join(format!(
+                "{}_artist.{}",
+                sanitize_name(&entry.key),
+                ext
+            ));
             if let Ok(bytes) = base64_decode(&entry.art_artist_b64) {
                 std::fs::write(&file, bytes).ok();
             }
@@ -156,13 +165,7 @@ impl EnrichState {
 fn sanitize_name(s: &str) -> String {
     let out: String = s
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     out.chars().take(80).collect()
 }
@@ -331,9 +334,9 @@ async fn handle_lookup(
         return crate::web::denied();
     }
     let collection = body.collection.unwrap_or_else(|| "musik".into());
-    let key = body.key.unwrap_or_else(|| {
-        format!("{}|{}|{}", collection, body.artist, body.album)
-    });
+    let key = body
+        .key
+        .unwrap_or_else(|| format!("{}|{}|{}", collection, body.artist, body.album));
 
     // Already cached. Successful lookups (an image was found) are cached
     // for good — the network is the expensive part. FAILED lookups get a
@@ -496,7 +499,8 @@ async fn do_lookup(
                         .collect()
                 })
                 .unwrap_or_default();
-            let score = 0.6 * word_overlap(album, title) + 0.4 * word_overlap(artist, &credit.join(", "));
+            let score =
+                0.6 * word_overlap(album, title) + 0.4 * word_overlap(artist, &credit.join(", "));
             if score > best.as_ref().map(|(s, _)| *s).unwrap_or(0.0) {
                 best = Some((score, rel.clone()));
             }
@@ -509,7 +513,11 @@ async fn do_lookup(
             Some((score, rel)) => {
                 entry.found = true;
                 entry.score = score;
-                entry.release_title = rel.get("title").and_then(|t| t.as_str()).unwrap_or("").into();
+                entry.release_title = rel
+                    .get("title")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .into();
                 entry.release_artist = rel
                     .get("artist-credit")
                     .and_then(|c| c.as_array())
@@ -662,9 +670,14 @@ async fn fetch_artist_art(enrich: &EnrichState, entry: &mut EnrichEntry) {
         })
         .max_by(|a, b| {
             let name = |x: &serde_json::Value| {
-                x.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string()
+                x.get("name")
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("")
+                    .to_string()
             };
-            word_overlap(artist, &name(a)).partial_cmp(&word_overlap(artist, &name(b))).unwrap_or(std::cmp::Ordering::Equal)
+            word_overlap(artist, &name(a))
+                .partial_cmp(&word_overlap(artist, &name(b)))
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
     let Some(a) = best else {
         if entry.note.is_empty() {
@@ -766,10 +779,7 @@ async fn fetch_itunes(
                         .and_then(|v| v.get("results").and_then(|r| r.as_array()).cloned())
                         .unwrap_or_default();
                     for rel in got {
-                        let name = rel
-                            .get("artistName")
-                            .and_then(|n| n.as_str())
-                            .unwrap_or("");
+                        let name = rel.get("artistName").and_then(|n| n.as_str()).unwrap_or("");
                         let coll = rel
                             .get("collectionName")
                             .and_then(|n| n.as_str())
@@ -834,8 +844,14 @@ async fn fetch_itunes(
     Some((
         b64,
         mime,
-        rel.get("collectionName").and_then(|n| n.as_str()).unwrap_or("").to_string(),
-        rel.get("artistName").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+        rel.get("collectionName")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string(),
+        rel.get("artistName")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string(),
         year,
         score,
     ))
@@ -906,7 +922,11 @@ async fn handle_apply(
             if art_b64.is_empty() {
                 errors.push(format!(
                     "{}: kein Cover im Cache",
-                    if artist_entry { e.artist.clone() } else { e.album.clone() }
+                    if artist_entry {
+                        e.artist.clone()
+                    } else {
+                        e.album.clone()
+                    }
                 ));
                 continue;
             }
@@ -925,7 +945,11 @@ async fn handle_apply(
             if tracks.is_empty() {
                 errors.push(format!(
                     "{}: keine Tracks gefunden",
-                    if artist_entry { e.artist.clone() } else { e.album.clone() }
+                    if artist_entry {
+                        e.artist.clone()
+                    } else {
+                        e.album.clone()
+                    }
                 ));
                 continue;
             }
@@ -1004,7 +1028,11 @@ async fn handle_cached_art(
                 [
                     (
                         axum::http::header::CONTENT_TYPE,
-                        if mime.is_empty() { "image/jpeg" } else { mime.as_str() },
+                        if mime.is_empty() {
+                            "image/jpeg"
+                        } else {
+                            mime.as_str()
+                        },
                     ),
                     (axum::http::header::CACHE_CONTROL, "max-age=86400"),
                 ],
@@ -1036,7 +1064,10 @@ mod tests {
         // unrelated titles
         assert!(word_overlap("Whole Heart", "Oceans (Where Feet May Fail)") < 0.2);
         // identical
-        assert_eq!(word_overlap("Faszination Panflöte 2", "Faszination Panflöte 2"), 1.0);
+        assert_eq!(
+            word_overlap("Faszination Panflöte 2", "Faszination Panflöte 2"),
+            1.0
+        );
     }
 
     #[test]

@@ -193,10 +193,7 @@ async fn handle_library(State(state): State<Arc<AppState>>, headers: HeaderMap) 
                     .unwrap_or_default();
                 let mut list = sort_tracks(al_tracks.iter().copied());
                 list.sort_by(|a, b| a.track_no.cmp(&b.track_no).then(a.title.cmp(&b.title)));
-                let art_id = al_tracks
-                    .iter()
-                    .find(|t| t.cover.is_some())
-                    .map(|t| t.id);
+                let art_id = al_tracks.iter().find(|t| t.cover.is_some()).map(|t| t.id);
                 albums.push(AlbumView {
                     name: al_name.clone(),
                     year,
@@ -291,7 +288,12 @@ async fn handle_library_search(
     let limit = q.limit.unwrap_or(50).clamp(1, 1000);
     let offset = q.offset.unwrap_or(0);
     let total = scored.len();
-    let tracks: Vec<TrackView> = scored.into_iter().skip(offset).take(limit).map(|(_, v)| v).collect();
+    let tracks: Vec<TrackView> = scored
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|(_, v)| v)
+        .collect();
     Json(serde_json::json!({"ok": true, "total": total, "offset": offset, "limit": limit, "tracks": tracks})).into_response()
 }
 

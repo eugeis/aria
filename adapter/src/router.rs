@@ -121,25 +121,36 @@ pub async fn handle_alexa(state: &Arc<AppState>, env: Envelope) -> Response {
 /// The same brain actions as `handle_alexa`, but audio leaves via Cast (a
 /// Google Home speaker has no Alexa AudioPlayer) and the reply is Dialogflow
 /// speech.
-pub async fn handle_google(state: &Arc<AppState>, intent: GoogleIntent, device: &str) -> GoogleResponse {
+pub async fn handle_google(
+    state: &Arc<AppState>,
+    intent: GoogleIntent,
+    device: &str,
+) -> GoogleResponse {
     match intent {
-        GoogleIntent::Launch => GoogleResponse::new(
-            "Aria ist bereit. Sag etwa: spiel Musik, oder frage mich etwas.",
-        )
-        .expect_response(true),
+        GoogleIntent::Launch => {
+            GoogleResponse::new("Aria ist bereit. Sag etwa: spiel Musik, oder frage mich etwas.")
+                .expect_response(true)
+        }
         GoogleIntent::Help => GoogleResponse::new(
             "Du kannst sagen: spiel einen Song, ein Album, einen Künstler oder ein Genre. \
              Pausiere, stoppe, oder frage mich etwas — ich antworte.",
         )
         .expect_response(true),
         GoogleIntent::PlayMusic { query } => handle_google_play(state, device, query).await,
-        GoogleIntent::Play | GoogleIntent::Resume => {
-            cast_ok("Weiter gespielt.", crate::cast::cast_command(state, "resume").await)
+        GoogleIntent::Play | GoogleIntent::Resume => cast_ok(
+            "Weiter gespielt.",
+            crate::cast::cast_command(state, "resume").await,
+        ),
+        GoogleIntent::Pause => {
+            cast_ok("Pausiert.", crate::cast::cast_command(state, "pause").await)
         }
-        GoogleIntent::Pause => cast_ok("Pausiert.", crate::cast::cast_command(state, "pause").await),
         GoogleIntent::Stop => cast_ok("Gestoppt.", crate::cast::cast_command(state, "stop").await),
-        GoogleIntent::Next | GoogleIntent::Previous | GoogleIntent::ToggleShuffle | GoogleIntent::Repeat => {
-            GoogleResponse::new("Das geht per Google Home noch nicht — sag „spiel …“.").expect_response(true)
+        GoogleIntent::Next
+        | GoogleIntent::Previous
+        | GoogleIntent::ToggleShuffle
+        | GoogleIntent::Repeat => {
+            GoogleResponse::new("Das geht per Google Home noch nicht — sag „spiel …“.")
+                .expect_response(true)
         }
         GoogleIntent::Ask { utterance } => handle_google_ask(state, device, &utterance).await,
         GoogleIntent::Fallback => GoogleResponse::new(
@@ -149,14 +160,26 @@ pub async fn handle_google(state: &Arc<AppState>, intent: GoogleIntent, device: 
     }
 }
 
-async fn handle_google_play(state: &Arc<AppState>, device: &str, query: Option<String>) -> GoogleResponse {
+async fn handle_google_play(
+    state: &Arc<AppState>,
+    device: &str,
+    query: Option<String>,
+) -> GoogleResponse {
     let q = match query {
         Some(q) if !q.trim().is_empty() => q.trim().to_string(),
         _ => return GoogleResponse::new("Was soll ich abspielen?").expect_response(true),
     };
     match resolve_play_target(state, device, &q).await {
         Some(PlayTarget::Track(id)) => {
-            let title = { state.library.read().unwrap().get(id).map(|t| t.title.clone()) }.unwrap_or_default();
+            let title = {
+                state
+                    .library
+                    .read()
+                    .unwrap()
+                    .get(id)
+                    .map(|t| t.title.clone())
+            }
+            .unwrap_or_default();
             match crate::cast::cast_track(state, id, None).await {
                 Ok(_) => GoogleResponse::new(format!("Spielt: {title}.")),
                 Err(e) => GoogleResponse::new(format!("Leider klappt das Casting nicht: {e}")),
@@ -182,7 +205,9 @@ async fn handle_google_ask(state: &Arc<AppState>, device: &str, utterance: &str)
                 .unwrap_or_else(|| "Ich habe eine leere Antwort bekommen.".to_string()),
         )
         .expect_response(true),
-        Err(AgentError::Connect(_)) => GoogleResponse::new("Ich erreiche meinen Dienst gerade nicht."),
+        Err(AgentError::Connect(_)) => {
+            GoogleResponse::new("Ich erreiche meinen Dienst gerade nicht.")
+        }
         Err(_) => GoogleResponse::new("Da gab es einen Fehler. Versuch es kurz noch einmal."),
     }
 }
@@ -202,7 +227,11 @@ pub(crate) enum PlayTarget {
 
 /// Resolve a play query to its first target (mirrors handle_play_music's
 /// resolution) — for the Cast path, which plays the result on the speaker.
-pub(crate) async fn resolve_play_target(state: &AppState, device: &str, query: &str) -> Option<PlayTarget> {
+pub(crate) async fn resolve_play_target(
+    state: &AppState,
+    device: &str,
+    query: &str,
+) -> Option<PlayTarget> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return None;
@@ -243,10 +272,16 @@ pub(crate) async fn resolve_play_target(state: &AppState, device: &str, query: &
 fn slug_to_target(state: &AppState, slug: &str) -> Option<PlayTarget> {
     let slug = slug.trim();
     let lib = state.library.read().unwrap();
-    if let Some(id) = slug.strip_prefix("trk:").and_then(|n| n.parse::<u64>().ok()) {
+    if let Some(id) = slug
+        .strip_prefix("trk:")
+        .and_then(|n| n.parse::<u64>().ok())
+    {
         return lib.get(id).map(|_| PlayTarget::Track(id));
     }
-    if let Some(id) = slug.strip_prefix("serm:").and_then(|n| n.parse::<u64>().ok()) {
+    if let Some(id) = slug
+        .strip_prefix("serm:")
+        .and_then(|n| n.parse::<u64>().ok())
+    {
         return lib.get(id).map(|_| PlayTarget::Track(id));
     }
     if let Some(name) = slug.strip_prefix("alb:") {

@@ -23,7 +23,7 @@ use rmcp::serde::Deserialize;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{Json, tool, tool_router};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::util::ServiceExt;
 use tower_service::Service;
 
@@ -83,7 +83,9 @@ struct YtDownloadArgs {
 
 #[tool_router(server_handler)]
 impl AdapterMcp {
-    #[tool(description = "Search YouTube (yt-dlp, the owner's cookies if configured). Returns the top N results: id, title, channel, duration in seconds, url. ONE call is enough — request n=30 or more and pick from those results (skip re-uploads, live streams, wrong language/kind); do NOT search repeatedly. Then queue the chosen videos with yt_download in ONE call and give the final answer.")]
+    #[tool(
+        description = "Search YouTube (yt-dlp, the owner's cookies if configured). Returns the top N results: id, title, channel, duration in seconds, url. ONE call is enough — request n=30 or more and pick from those results (skip re-uploads, live streams, wrong language/kind); do NOT search repeatedly. Then queue the chosen videos with yt_download in ONE call and give the final answer."
+    )]
     async fn yt_search(&self, Parameters(a): Parameters<YtSearchArgs>) -> Json<Value> {
         let q = a.query.trim().to_string();
         if q.is_empty() {
@@ -99,7 +101,9 @@ impl AdapterMcp {
         }
     }
 
-    #[tool(description = "Read a YouTube playlist or channel URL: title, channel, total, and the video list (id, title, channel, duration, url, view_count). For a CHANNEL, pass `sort` to order the videos: 'popular' = most-viewed first (use this for 'popular songs' — YouTube removed the ?sort=p URL, so this is how you get them), 'latest'/'default' = newest first, 'oldest' = oldest first. Pass `min_views` (e.g. 10000) to keep only videos with at least that many views. Playlists have a fixed order (sort ignored, min_views still applies). Then queue the wanted videos with yt_download (use the channel/playlist name as the album tag).")]
+    #[tool(
+        description = "Read a YouTube playlist or channel URL: title, channel, total, and the video list (id, title, channel, duration, url, view_count). For a CHANNEL, pass `sort` to order the videos: 'popular' = most-viewed first (use this for 'popular songs' — YouTube removed the ?sort=p URL, so this is how you get them), 'latest'/'default' = newest first, 'oldest' = oldest first. Pass `min_views` (e.g. 10000) to keep only videos with at least that many views. Playlists have a fixed order (sort ignored, min_views still applies). Then queue the wanted videos with yt_download (use the channel/playlist name as the album tag)."
+    )]
     async fn yt_playlist(&self, Parameters(a): Parameters<YtPlaylistArgs>) -> Json<Value> {
         let url = a.url.trim();
         if !url.starts_with("http") {
@@ -118,7 +122,9 @@ impl AdapterMcp {
         }
     }
 
-    #[tool(description = "Queue YouTube videos for download into the library (yt-dlp → 192k mp3, tags written from the item fields, library rescanned automatically). One call per video batch; the download runs in the BACKGROUND — report what was queued and check progress with queue_status. Skip videos that are already in the queue (this call dedupes by URL).")]
+    #[tool(
+        description = "Queue YouTube videos for download into the library (yt-dlp → 192k mp3, tags written from the item fields, library rescanned automatically). One call per video batch; the download runs in the BACKGROUND — report what was queued and check progress with queue_status. Skip videos that are already in the queue (this call dedupes by URL)."
+    )]
     async fn yt_download(&self, Parameters(a): Parameters<YtDownloadArgs>) -> Json<Value> {
         if a.items.is_empty() {
             return Json(json!({ "error": "no items" }));
@@ -136,7 +142,12 @@ impl AdapterMcp {
         let mut skipped: Vec<Value> = Vec::new();
         let mut errors: Vec<Value> = Vec::new();
         for (i, item) in a.items.iter().enumerate() {
-            let col = match item.collection.as_deref().filter(|s| !s.trim().is_empty()).or(default_col.as_deref()) {
+            let col = match item
+                .collection
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or(default_col.as_deref())
+            {
                 Some(c) => known
                     .iter()
                     .find(|k| k.eq_ignore_ascii_case(c))
@@ -149,7 +160,9 @@ impl AdapterMcp {
             };
             let url = if item.id.starts_with("http") {
                 item.id.clone()
-            } else if item.id.chars().count() <= 11 && item.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            } else if item.id.chars().count() <= 11
+                && item.id.chars().all(|c| c.is_ascii_alphanumeric())
+            {
                 format!("https://www.youtube.com/watch?v={}", item.id)
             } else {
                 errors.push(json!({ "item": i + 1, "error": "no usable video id or url" }));
@@ -157,12 +170,7 @@ impl AdapterMcp {
             };
             // Dedupe: already queued (any state) or done earlier with the
             // same URL — the agent may retry after a partial batch.
-            let queued = self
-                .state
-                .dl_queue
-                .snapshot()
-                .iter()
-                .any(|q| q.url == url);
+            let queued = self.state.dl_queue.snapshot().iter().any(|q| q.url == url);
             if queued {
                 skipped.push(json!({ "id": item.id, "url": url }));
                 continue;
@@ -177,16 +185,29 @@ impl AdapterMcp {
                     i
                 ),
                 url: url.clone(),
-                title: item.title.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Video {}", i + 1)),
-                artist: item.artist.clone().filter(|s| !s.trim().is_empty()).unwrap_or_default(),
-                album: item.album.clone().filter(|s| !s.trim().is_empty()).unwrap_or_default(),
+                title: item
+                    .title
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| format!("Video {}", i + 1)),
+                artist: item
+                    .artist
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_default(),
+                album: item
+                    .album
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_default(),
                 collection: col.clone(),
                 track: None,
                 status: crate::web::DlStatus::Queued,
                 added_at: crate::web::fmt_time(SystemTime::now()),
                 owner: "admin".to_string(),
             }]);
-            added.push(json!({ "id": item.id, "url": url, "title": item.title, "collection": col }));
+            added
+                .push(json!({ "id": item.id, "url": url, "title": item.title, "collection": col }));
         }
         Json(json!({
             "ok": true,
@@ -197,7 +218,9 @@ impl AdapterMcp {
         }))
     }
 
-    #[tool(description = "The download queue, newest first (max 30): id, title, artist, album, collection, status (queued / downloading with progress / done with path / failed with error / cancelled). Use it to report what is done and what is still running.")]
+    #[tool(
+        description = "The download queue, newest first (max 30): id, title, artist, album, collection, status (queued / downloading with progress / done with path / failed with error / cancelled). Use it to report what is done and what is still running."
+    )]
     async fn queue_status(&self) -> Json<Value> {
         let items = self.state.dl_queue.snapshot();
         let queue: Vec<Value> = items
@@ -228,9 +251,11 @@ pub fn mcp_service(state: Arc<AppState>) -> StreamableHttpService<AdapterMcp, Ne
         .with_legacy_session_mode(false)
         .with_json_response(true);
     StreamableHttpService::new(
-        move || Ok(AdapterMcp {
-            state: state.clone(),
-        }),
+        move || {
+            Ok(AdapterMcp {
+                state: state.clone(),
+            })
+        },
         Arc::new(NeverSessionManager::default()),
         config,
     )

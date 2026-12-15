@@ -1430,7 +1430,9 @@ mod tests {
         // LLM on every catalog pass).
         assert!(!looks_mojibake("Khorolskiy – Избери жизнь"));
         assert!(!looks_mojibake("Избери жизнь – Choose Life"));
-        assert!(!looks_mojibake("Simon & Marianna Khorolskiy - Небеса ожидают меня"));
+        assert!(!looks_mojibake(
+            "Simon & Marianna Khorolskiy - Небеса ожидают меня"
+        ));
         // ...but the same letters scattered INSIDE a Latin word are damage.
         assert!(looks_mojibake("Neбesa"));
     }
@@ -1776,7 +1778,10 @@ mod set_tags_in_place {
                 ..Default::default()
             },
         );
-        assert!(r.is_ok(), "v1-boundary file must not break the write: {r:?}");
+        assert!(
+            r.is_ok(),
+            "v1-boundary file must not break the write: {r:?}"
+        );
         // The ID3v1 trailer is physically gone, the new ID3v2 title reads
         // back, and the audio survived the truncate.
         let bytes = std::fs::read(&p).unwrap();

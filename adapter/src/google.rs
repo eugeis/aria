@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use aria_google::GoogleIntent;
 
@@ -63,7 +63,9 @@ async fn handle_google_webhook(
             .into_response();
     }
 
-    let bytes = axum::body::to_bytes(req.into_body(), 1_048_576).await.unwrap_or_default();
+    let bytes = axum::body::to_bytes(req.into_body(), 1_048_576)
+        .await
+        .unwrap_or_default();
     let raw = String::from_utf8_lossy(&bytes).to_string();
     let greq = match serde_json::from_str::<aria_google::GoogleRequest>(&raw) {
         Ok(r) => r,
@@ -106,7 +108,10 @@ async fn verify_google_token(token: &str, client_id: &str) -> Result<(), String>
     if !r.status().is_success() {
         return Err("token not valid".into());
     }
-    let v: Value = r.json().await.map_err(|e| format!("bad tokeninfo body: {e}"))?;
+    let v: Value = r
+        .json()
+        .await
+        .map_err(|e| format!("bad tokeninfo body: {e}"))?;
     let aud = v.get("aud").and_then(|x| x.as_str()).unwrap_or("");
     let iss = v.get("iss").and_then(|x| x.as_str()).unwrap_or("");
     let iss_ok = matches!(

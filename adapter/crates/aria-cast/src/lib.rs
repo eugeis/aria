@@ -13,7 +13,7 @@ use std::time::Duration;
 
 #[cfg(test)]
 use rand::Rng;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::proto::CastMessage;
@@ -25,11 +25,7 @@ pub const CAST_PORT: u16 = 8009;
 /// Service types Google speakers advertise, current through 2026 firmware:
 /// the classic receiver service (new/old spelling) plus the zone service,
 /// which 2026 speakers advertise instead of the receiver one.
-const SERVICE_TYPES: [&str; 3] = [
-    "_googlecast._tcp",
-    "_google-cast._tcp",
-    "_googlezone._tcp",
-];
+const SERVICE_TYPES: [&str; 3] = ["_googlecast._tcp", "_google-cast._tcp", "_googlezone._tcp"];
 
 #[derive(Debug, Error)]
 pub enum CastError {
@@ -59,8 +55,8 @@ pub struct CastTarget {
 /// Discover Google Cast devices on the LAN. Collects responders until
 /// `timeout`, de-duplicated by address.
 pub async fn discover(timeout: Duration) -> Result<Vec<CastTarget>, CastError> {
-    let daemon =
-        mdns_sd::ServiceDaemon::new().map_err(|e| CastError::Protocol(format!("mdns init: {e}")))?;
+    let daemon = mdns_sd::ServiceDaemon::new()
+        .map_err(|e| CastError::Protocol(format!("mdns init: {e}")))?;
     let shared = Arc::new(tokio::sync::Mutex::new(Vec::<CastTarget>::new()));
     let deadline = tokio::time::Instant::now() + timeout;
     let mut handles = Vec::new();
@@ -95,7 +91,9 @@ pub async fn discover(timeout: Duration) -> Result<Vec<CastTarget>, CastError> {
         }
     }
     if handles.is_empty() {
-        return Err(CastError::Protocol("no cast service type could be browsed".into()));
+        return Err(CastError::Protocol(
+            "no cast service type could be browsed".into(),
+        ));
     }
     for h in handles {
         let _ = h.await;
@@ -329,7 +327,8 @@ impl CastSession {
         if let Some(sid) = sid {
             p["mediaSessionId"] = json!(sid);
         }
-        self.request(proto::NS_MEDIA, &tid, &p, Duration::from_secs(6)).await?;
+        self.request(proto::NS_MEDIA, &tid, &p, Duration::from_secs(6))
+            .await?;
         Ok(())
     }
 
@@ -509,7 +508,8 @@ impl CastSession {
         if let Some(sid) = sid {
             p["mediaSessionId"] = json!(sid);
         }
-        self.request(proto::NS_MEDIA, &tid, &p, Duration::from_secs(6)).await?;
+        self.request(proto::NS_MEDIA, &tid, &p, Duration::from_secs(6))
+            .await?;
         Ok(())
     }
 
@@ -532,7 +532,10 @@ impl CastSession {
             .and_then(|a| a.first())
             .ok_or_else(|| CastError::NotFound("no media status from speaker".into()))?;
         let current = s.get("currentTime").and_then(|x| x.as_f64()).unwrap_or(0.0);
-        let duration = s.get("expectedDuration").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let duration = s
+            .get("expectedDuration")
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.0);
         let state = s
             .get("playerState")
             .and_then(|x| x.as_str())
@@ -584,7 +587,12 @@ impl CastSession {
         let mut p = payload.clone();
         p["requestId"] = json!(id);
         self.ch
-            .send(&CastMessage::text(&self.source_id, dest, ns, &p.to_string()))
+            .send(&CastMessage::text(
+                &self.source_id,
+                dest,
+                ns,
+                &p.to_string(),
+            ))
             .await?;
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
@@ -635,10 +643,12 @@ pub mod diag {
     use std::net::SocketAddr;
     use std::time::Duration;
 
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use crate::channel;
-    use crate::proto::{self, CastMessage, DST_RECEIVER0, NS_CONNECTION, NS_DEVICEAUTH, NS_RECEIVER};
+    use crate::proto::{
+        self, CastMessage, DST_RECEIVER0, NS_CONNECTION, NS_DEVICEAUTH, NS_RECEIVER,
+    };
 
     const SENDER: &str = "sender-0";
 
@@ -673,7 +683,12 @@ pub mod diag {
 
     async fn do_auth(ch: &mut channel::Channel, out: &mut String) {
         let nonce: [u8; 16] = rand::random();
-        let msg = CastMessage::binary(SENDER, DST_RECEIVER0, NS_DEVICEAUTH, &proto::auth_challenge(&nonce));
+        let msg = CastMessage::binary(
+            SENDER,
+            DST_RECEIVER0,
+            NS_DEVICEAUTH,
+            &proto::auth_challenge(&nonce),
+        );
         if let Err(e) = ch.send(&msg).await {
             out.push_str(&format!("  send auth failed: {e}\n"));
             return;
@@ -715,14 +730,28 @@ pub mod diag {
         do_auth(&mut ch, &mut out).await;
         out.push_str("[2] VC -> receiver-0 (connType 0)\n");
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_CONNECTION, &connect_payload(0)))
+            .send(&CastMessage::text(
+                SENDER,
+                DST_RECEIVER0,
+                NS_CONNECTION,
+                &connect_payload(0),
+            ))
             .await
         {
             return out + &format!("  send VC failed: {e}\n");
         }
         out.push_str(&format!("[3] LAUNCH {}\n", proto::APP_MEDIA));
-        let launch = json!({ "requestId": 10, "type": "LAUNCH", "appId": proto::APP_MEDIA }).to_string();
-        if let Err(e) = ch.send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_RECEIVER, &launch)).await {
+        let launch =
+            json!({ "requestId": 10, "type": "LAUNCH", "appId": proto::APP_MEDIA }).to_string();
+        if let Err(e) = ch
+            .send(&CastMessage::text(
+                SENDER,
+                DST_RECEIVER0,
+                NS_RECEIVER,
+                &launch,
+            ))
+            .await
+        {
             return out + &format!("  send LAUNCH failed: {e}\n");
         }
         out.push_str("[4] wait for RECEIVER_STATUS with transportId\n");
@@ -768,7 +797,12 @@ pub mod diag {
         }
         out.push_str("[6] VC -> transportId (connType 2)\n");
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, &transport_id, NS_CONNECTION, &connect_payload(2)))
+            .send(&CastMessage::text(
+                SENDER,
+                &transport_id,
+                NS_CONNECTION,
+                &connect_payload(2),
+            ))
             .await
         {
             return out + &format!("  send VC(app) failed: {e}\n");
@@ -787,7 +821,12 @@ pub mod diag {
         })
         .to_string();
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, &transport_id, crate::proto::NS_MEDIA, &load))
+            .send(&CastMessage::text(
+                SENDER,
+                &transport_id,
+                crate::proto::NS_MEDIA,
+                &load,
+            ))
             .await
         {
             return out + &format!("  send LOAD failed: {e}\n");
@@ -835,7 +874,12 @@ pub mod diag {
         do_auth(&mut ch, &mut out).await;
         out.push_str("[2] VC -> receiver-0 (connType 0)\n");
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_CONNECTION, &connect_payload(0)))
+            .send(&CastMessage::text(
+                SENDER,
+                DST_RECEIVER0,
+                NS_CONNECTION,
+                &connect_payload(0),
+            ))
             .await
         {
             return out + &format!("  send VC failed: {e}\n");
@@ -902,7 +946,12 @@ pub mod diag {
         }
         out.push_str("[6] VC -> transportId (connType 2)\n");
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, &transport_id, NS_CONNECTION, &connect_payload(2)))
+            .send(&CastMessage::text(
+                SENDER,
+                &transport_id,
+                NS_CONNECTION,
+                &connect_payload(2),
+            ))
             .await
         {
             return out + &format!("  send VC(app) failed: {e}\n");
@@ -910,7 +959,12 @@ pub mod diag {
         out.push_str("[7] GET_STATUS (media)\n");
         let mgs = json!({ "requestId": 21, "type": "GET_STATUS" }).to_string();
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, &transport_id, crate::proto::NS_MEDIA, &mgs))
+            .send(&CastMessage::text(
+                SENDER,
+                &transport_id,
+                crate::proto::NS_MEDIA,
+                &mgs,
+            ))
             .await
         {
             return out + &format!("  send media GET_STATUS failed: {e}\n");
@@ -954,7 +1008,12 @@ pub mod diag {
         };
         do_auth(&mut ch, &mut out).await;
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, DST_RECEIVER0, NS_CONNECTION, &connect_payload(0)))
+            .send(&CastMessage::text(
+                SENDER,
+                DST_RECEIVER0,
+                NS_CONNECTION,
+                &connect_payload(0),
+            ))
             .await
         {
             return out + &format!("  send VC failed: {e}\n");
@@ -1003,14 +1062,24 @@ pub mod diag {
             return out;
         }
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, &transport_id, NS_CONNECTION, &connect_payload(2)))
+            .send(&CastMessage::text(
+                SENDER,
+                &transport_id,
+                NS_CONNECTION,
+                &connect_payload(2),
+            ))
             .await
         {
             return out + &format!("  send VC(app) failed: {e}\n");
         }
         let stop = json!({ "requestId": 31, "type": "STOP" }).to_string();
         if let Err(e) = ch
-            .send(&CastMessage::text(SENDER, &transport_id, crate::proto::NS_MEDIA, &stop))
+            .send(&CastMessage::text(
+                SENDER,
+                &transport_id,
+                crate::proto::NS_MEDIA,
+                &stop,
+            ))
             .await
         {
             return out + &format!("  send STOP failed: {e}\n");

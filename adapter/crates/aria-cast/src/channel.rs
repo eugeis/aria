@@ -19,11 +19,11 @@ use rustls::version::TLS12;
 use rustls::{ClientConfig, DigitallySignedStruct, Error as RustlsError, SignatureScheme};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
 
-use crate::proto::{self, AuthReply, CastMessage, DST_RECEIVER0, NS_DEVICEAUTH};
 use crate::CastError;
+use crate::proto::{self, AuthReply, CastMessage, DST_RECEIVER0, NS_DEVICEAUTH};
 
 /// SNI placeholder for the cast socket: the receiver serves a self-signed
 /// per-device cert we do not verify (see NoVerify) and ignores SNI, while rustls
@@ -178,9 +178,9 @@ impl Channel {
                         }
                         Ok(())
                     }
-                    AuthReply::Error => {
-                        Err(CastError::Protocol("receiver returned a device-auth error".into()))
-                    }
+                    AuthReply::Error => Err(CastError::Protocol(
+                        "receiver returned a device-auth error".into(),
+                    )),
                     AuthReply::Missing => Err(CastError::Protocol(
                         "device-auth reply had no response".into(),
                     )),

@@ -72,7 +72,11 @@ impl GoogleIntent {
     pub fn from_request(r: &GoogleRequest) -> Self {
         if let Some(it) = &r.query_result.intent {
             match it.display_name.to_ascii_lowercase().as_str() {
-                "playmusicintent" => return Self::PlayMusic { query: r.slot("query") },
+                "playmusicintent" => {
+                    return Self::PlayMusic {
+                        query: r.slot("query"),
+                    };
+                }
                 "playintent" | "resumeintent" => return Self::Play,
                 "pauseintent" => return Self::Pause,
                 "stopintent" | "cancelintent" => return Self::Stop,
@@ -83,8 +87,10 @@ impl GoogleIntent {
                 "helpintent" => return Self::Help,
                 "askintent" => {
                     return Self::Ask {
-                        utterance: r.slot("utterance").unwrap_or_else(|| r.query_result.query_text.clone()),
-                    }
+                        utterance: r
+                            .slot("utterance")
+                            .unwrap_or_else(|| r.query_result.query_text.clone()),
+                    };
                 }
                 _ => {}
             }
@@ -104,7 +110,9 @@ fn parse_transcript(t: &str) -> GoogleIntent {
         if let Some(rest) = u.strip_prefix(p) {
             let q = rest.trim();
             if !q.is_empty() {
-                return GoogleIntent::PlayMusic { query: Some(q.to_string()) };
+                return GoogleIntent::PlayMusic {
+                    query: Some(q.to_string()),
+                };
             }
         }
     }
@@ -116,7 +124,9 @@ fn parse_transcript(t: &str) -> GoogleIntent {
         "zurück" | "zurueck" | "vorheriger" | "previous" => return GoogleIntent::Previous,
         _ => {}
     }
-    GoogleIntent::Ask { utterance: t.trim().to_string() }
+    GoogleIntent::Ask {
+        utterance: t.trim().to_string(),
+    }
 }
 
 /// Outbound Dialogflow fulfillment response.
@@ -173,14 +183,24 @@ mod tests {
             }
         }"#;
         let r: GoogleRequest = serde_json::from_str(raw).unwrap();
-        assert_eq!(GoogleIntent::from_request(&r), GoogleIntent::PlayMusic { query: Some("queen".into()) });
+        assert_eq!(
+            GoogleIntent::from_request(&r),
+            GoogleIntent::PlayMusic {
+                query: Some("queen".into())
+            }
+        );
     }
 
     #[test]
     fn fallback_transcript_play() {
         let raw = r#"{"queryResult": {"queryText": "spiel böse buben", "intent": {"displayName": "Default Fallback Intent"}}}"#;
         let r: GoogleRequest = serde_json::from_str(raw).unwrap();
-        assert_eq!(GoogleIntent::from_request(&r), GoogleIntent::PlayMusic { query: Some("böse buben".into()) });
+        assert_eq!(
+            GoogleIntent::from_request(&r),
+            GoogleIntent::PlayMusic {
+                query: Some("böse buben".into())
+            }
+        );
     }
 
     #[test]
@@ -189,7 +209,9 @@ mod tests {
         let r: GoogleRequest = serde_json::from_str(raw).unwrap();
         assert_eq!(
             GoogleIntent::from_request(&r),
-            GoogleIntent::Ask { utterance: "was sagt psalm 23".into() }
+            GoogleIntent::Ask {
+                utterance: "was sagt psalm 23".into()
+            }
         );
     }
 
@@ -203,7 +225,9 @@ mod tests {
 
     #[test]
     fn response_shape() {
-        let v = GoogleResponse::new("Hallo").expect_response(true).to_value();
+        let v = GoogleResponse::new("Hallo")
+            .expect_response(true)
+            .to_value();
         assert_eq!(v["fulfillmentText"], "Hallo");
         assert_eq!(v["outputSpeech"]["text"], "Hallo");
         assert_eq!(v["expectUserResponse"], true);

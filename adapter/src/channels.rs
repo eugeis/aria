@@ -35,9 +35,16 @@ pub struct Channel {
 
 /// What a channel tunes into: a live stream or a queue of track ids.
 pub enum ChannelTarget {
-    Radio { name: String, url: String },
+    Radio {
+        name: String,
+        url: String,
+    },
     /// `shuffle` = radio-style artist mix.
-    Queue { name: String, ids: Vec<u64>, shuffle: bool },
+    Queue {
+        name: String,
+        ids: Vec<u64>,
+        shuffle: bool,
+    },
 }
 
 fn artist_of(t: &aria_audio::Track) -> String {
@@ -75,7 +82,10 @@ pub fn build_channels(state: &AppState, user_key: &str, is_admin: bool) -> Vec<C
         let lib = state.library.read().unwrap();
         let mut artists: BTreeMap<(String, String), Vec<&aria_audio::Track>> = BTreeMap::new();
         for t in lib.iter() {
-            artists.entry((t.collection.clone(), artist_of(t))).or_default().push(t);
+            artists
+                .entry((t.collection.clone(), artist_of(t)))
+                .or_default()
+                .push(t);
         }
         for ((collection, artist), tracks) in &artists {
             let art_id = tracks.iter().find(|t| t.cover.is_some()).map(|t| t.id);
@@ -224,8 +234,7 @@ async fn handle_channels(State(state): State<Arc<AppState>>, headers: HeaderMap)
         return crate::web::denied();
     };
     let channels = build_channels(&state, &u.user_key(), u.role == "admin");
-    Json(serde_json::json!({ "ok": true, "channels": channels }))
-        .into_response()
+    Json(serde_json::json!({ "ok": true, "channels": channels })).into_response()
 }
 
 async fn handle_channel_queue(

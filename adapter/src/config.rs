@@ -414,7 +414,8 @@ mod tests {
 
     #[test]
     fn parses_named_device_pins() {
-        let pins = parse_device_pins("Wohnzimmer=192.168.11.81:8009, Schlaffzimmer=192.168.11.82:8009");
+        let pins =
+            parse_device_pins("Wohnzimmer=192.168.11.81:8009, Schlaffzimmer=192.168.11.82:8009");
         assert_eq!(pins.len(), 2);
         assert_eq!(pins[0].name, "Wohnzimmer");
         assert_eq!(pins[0].addr, "192.168.11.81:8009");

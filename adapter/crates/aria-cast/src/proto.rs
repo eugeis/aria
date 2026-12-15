@@ -188,7 +188,11 @@ fn walk(buf: &[u8]) -> Result<Vec<Field>, ProtoError> {
         if field == 0 {
             return Err(ProtoError::Malformed("field 0".into()));
         }
-        let mut f = Field { field, data: Vec::new(), vi: 0 };
+        let mut f = Field {
+            field,
+            data: Vec::new(),
+            vi: 0,
+        };
         match wire {
             0 => {
                 let (v, ni) = read_varint(&buf[i..])?;
@@ -303,7 +307,10 @@ pub(crate) fn mock_auth_response(nonce: &[u8]) -> Vec<u8> {
 /// (diag) Top-level fields of `buf` as (field_number, data_len, varint_value).
 #[cfg(feature = "diag")]
 pub(crate) fn inspect(buf: &[u8]) -> Result<Vec<(u32, usize, u64)>, ProtoError> {
-    Ok(walk(buf)?.into_iter().map(|f| (f.field, f.data.len(), f.vi)).collect())
+    Ok(walk(buf)?
+        .into_iter()
+        .map(|f| (f.field, f.data.len(), f.vi))
+        .collect())
 }
 
 #[cfg(test)]
@@ -355,7 +362,12 @@ mod tests {
 
     #[test]
     fn castmessage_text_roundtrip() {
-        let m = CastMessage::text("sender-0", "receiver", NS_RECEIVER, "{\"requestId\":1,\"type\":\"GetStatus\"}");
+        let m = CastMessage::text(
+            "sender-0",
+            "receiver",
+            NS_RECEIVER,
+            "{\"requestId\":1,\"type\":\"GetStatus\"}",
+        );
         let dec = CastMessage::decode(&m.encode()).unwrap();
         assert_eq!(dec, m);
     }
@@ -367,7 +379,10 @@ mod tests {
         let dec = CastMessage::decode(&m.encode()).unwrap();
         assert_eq!(dec, m);
         let frame = encode_frame(&m);
-        assert_eq!(u32::from_be_bytes(frame[0..4].try_into().unwrap()), frame.len() as u32 - 4);
+        assert_eq!(
+            u32::from_be_bytes(frame[0..4].try_into().unwrap()),
+            frame.len() as u32 - 4
+        );
         let dec2 = decode_frame(&mut frame.clone()).unwrap().unwrap();
         assert_eq!(dec2, m);
     }
