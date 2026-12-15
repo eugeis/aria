@@ -246,9 +246,11 @@ async fn handle_plan(
     // the tokio await below. Two candidate pools: real (artist, album)
     // pairs, and artists with LOOSE tracks (no usable album) whose art
     // candidate is the interpreter image.
+    type AlbumArt = (String, usize, bool);
+    type ArtistArt = (usize, bool);
     let (by_album, by_artist): (
-        std::collections::BTreeMap<(String, String), (String, usize, bool)>,
-        std::collections::BTreeMap<String, (usize, bool)>,
+        std::collections::BTreeMap<(String, String), AlbumArt>,
+        std::collections::BTreeMap<String, ArtistArt>,
     ) = {
         let lib = state.library.read().unwrap();
         let mut m = std::collections::BTreeMap::new();
@@ -660,13 +662,9 @@ async fn fetch_artist_art(enrich: &EnrichState, entry: &mut EnrichEntry) {
     }
     let best = artists
         .iter()
-        .filter_map(|a| {
+        .filter(|a| {
             let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
-            if word_overlap(artist, name) >= 0.5 {
-                Some(a)
-            } else {
-                None
-            }
+            word_overlap(artist, name) >= 0.5
         })
         .max_by(|a, b| {
             let name = |x: &serde_json::Value| {

@@ -68,7 +68,7 @@ fn album_of(t: &aria_audio::Track) -> String {
 pub fn build_channels(state: &AppState, user_key: &str, is_admin: bool) -> Vec<Channel> {
     let mut channels = Vec::new();
 
-    for (name, _url) in &state.cfg.radio.stations {
+    for name in state.cfg.radio.stations.keys() {
         channels.push(Channel {
             id: format!("radio:{name}"),
             kind: "radio".into(),

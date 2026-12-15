@@ -663,7 +663,7 @@ pub(crate) async fn yt_playlist_sorted(
     let total = hits.len();
     match sort {
         YtSort::Popular => {
-            hits.sort_by(|a, b| b.view_count.unwrap_or(0).cmp(&a.view_count.unwrap_or(0)));
+            hits.sort_by_key(|a| std::cmp::Reverse(a.view_count.unwrap_or(0)));
         }
         YtSort::Oldest => hits.reverse(),
         YtSort::Default | YtSort::Latest => {}
