@@ -65,9 +65,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         # rustfmt/clippy are separate rustup components, absent from the runner's
-        # pre-existing stable toolchain — the `fmt`/`clippy` steps need them.
+        # pre-existing stable toolchain; the fmt/clippy steps need them.
         with:
-          components: [rustfmt, clippy]
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: adapter
