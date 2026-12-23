@@ -6,16 +6,23 @@
 //! download manager) and are served by the adapter — the in-memory
 //! library is right here.
 
+use core::task::ready;
+use std::io;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncSeek, BufReader, ReadBuf, SeekFrom};
 
 use aria_audio::{CollectionKind, StreamSource};
 
@@ -408,6 +415,220 @@ async fn handle_recent_play(
         },
     );
     Json(serde_json::json!({"ok": true})).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// file download (attachment)
+// ---------------------------------------------------------------------------
+
+/// GET /dl/file/{track_id} — the track's file as a downloadable
+/// attachment. Serves the FULL file (ID3 tag included — /stream skips it
+/// only for the Echo's progressive player) and ALL formats (FLAC downloads
+/// fine even though it cannot stream). Range support lets large files
+/// resume.
+async fn handle_track_file(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if crate::web::authorized(&state.cfg, &headers).is_none() {
+        return crate::web::denied();
+    }
+    let Ok(track_id) = id.parse::<u64>() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"ok": false, "error": "bad id"})),
+        )
+            .into_response();
+    };
+    let (path, format, filename) = {
+        let lib = state.library.read().unwrap();
+        let Some(track) = lib.get(track_id) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({"ok": false, "error": "track not found"})),
+            )
+                .into_response();
+        };
+        (track.path.clone(), track.format, download_filename(track))
+    };
+    let file = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::warn!(path, %e, "cannot open music file");
+            return (StatusCode::NOT_FOUND, "file missing").into_response();
+        }
+    };
+    let size = file.metadata().await.map(|m| m.len()).unwrap_or(0);
+    // Single range only; an invalid or unsatisfiable range falls back to
+    // the full file (200) rather than a 416.
+    let full = (StatusCode::OK, 0u64, size.saturating_sub(1), size);
+    let (status, start, end, len) = match parse_range(&headers) {
+        Some((s, e)) if s < size => {
+            let e = e.min(size - 1);
+            if s <= e {
+                (StatusCode::PARTIAL_CONTENT, s, e, e - s + 1)
+            } else {
+                full
+            }
+        }
+        _ => full,
+    };
+    let disposition = format!(
+        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+        ascii_fallback(&filename),
+        rfc5987_encode(&filename),
+    );
+    let body = Body::from_stream(FileChunkStream::new(
+        BufReader::with_capacity(256 * 1024, file),
+        start,
+        len,
+    ));
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, format.content_type())
+        .header(header::CONTENT_DISPOSITION, disposition)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, len.to_string());
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder =
+            builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+    }
+    builder
+        .body(body)
+        .unwrap_or_else(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())
+}
+
+/// "<artist> - <title>.<ext>" (title alone when the artist is empty).
+fn download_filename(track: &aria_audio::Track) -> String {
+    let base = if track.artist.trim().is_empty() {
+        track.title.clone()
+    } else {
+        format!("{} - {}", track.artist.trim(), track.title)
+    };
+    format!("{base}.{}", track.format_str())
+}
+
+/// RFC 5987 percent-encoding for `filename*`: ASCII alphanumerics and
+/// `-_.~` pass through, everything else (spaces, quotes, non-ASCII UTF-8
+/// bytes) becomes %XX.
+fn rfc5987_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// ASCII fallback for the plain `filename=` parameter: non-ASCII chars,
+/// control chars (an invalid header value would fail the whole response),
+/// and the quote/backslash that would break the quoted-string become '?';
+/// an empty result falls back to "track".
+fn ascii_fallback(s: &str) -> String {
+    let f: String = s
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && (0x20..=0x7E).contains(&(c as u8)) && c != '"' && c != '\\' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    if f.is_empty() {
+        "track".to_string()
+    } else {
+        f
+    }
+}
+
+/// A single `Range: bytes=start-end` request (empty end = to EOF, several
+/// ranges = the first one).
+fn parse_range(headers: &HeaderMap) -> Option<(u64, u64)> {
+    let v = headers.get(header::RANGE)?.to_str().ok()?;
+    let v = v.strip_prefix("bytes=")?;
+    let spec = v.split(',').next()?.trim();
+    let (s, e) = spec.split_once('-')?;
+    let start: u64 = s.trim().parse().ok()?;
+    let end: u64 = match e.trim() {
+        "" => u64::MAX,
+        n => n.parse().ok()?,
+    };
+    Some((start, end))
+}
+
+/// Chunked file reader for the download body: exactly `len` bytes starting
+/// at `start` (unlike /stream's FileStream, which reads to EOF — a 206
+/// must stop at the range end).
+struct FileChunkStream {
+    reader: BufReader<tokio::fs::File>,
+    start: u64,
+    remaining: u64,
+    /// `start_seek` was issued; a `poll_complete` must follow before any
+    /// other operation (tokio's two-phase seek).
+    seeking: bool,
+    initialized: bool,
+    buf: Vec<u8>,
+}
+
+impl FileChunkStream {
+    fn new(reader: BufReader<tokio::fs::File>, start: u64, len: u64) -> Self {
+        Self {
+            reader,
+            start,
+            remaining: len,
+            seeking: false,
+            initialized: false,
+            buf: vec![0u8; 256 * 1024],
+        }
+    }
+}
+
+impl Stream for FileChunkStream {
+    type Item = Result<bytes::Bytes, io::Error>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        if !this.initialized {
+            // BufReader has no seek; seek the inner file (buffer is empty here).
+            if !this.seeking {
+                if let Err(e) =
+                    Pin::new(this.reader.get_mut()).start_seek(SeekFrom::Start(this.start))
+                {
+                    return Poll::Ready(Some(Err(e)));
+                }
+                this.seeking = true;
+            }
+            match ready!(Pin::new(this.reader.get_mut()).poll_complete(cx)) {
+                Ok(_) => {
+                    this.initialized = true;
+                    this.seeking = false;
+                }
+                Err(e) => return Poll::Ready(Some(Err(e))),
+            }
+        }
+        if this.remaining == 0 {
+            return Poll::Ready(None);
+        }
+        // Cap the read at the range end (ReadBuf sizes itself to the slice).
+        let cap = this.remaining.min(this.buf.len() as u64) as usize;
+        let mut rb = ReadBuf::new(&mut this.buf[..cap]);
+        let filled = match ready!(Pin::new(&mut this.reader).poll_read(cx, &mut rb)) {
+            Ok(()) => rb.filled().len(),
+            Err(e) => return Poll::Ready(Some(Err(e))),
+        };
+        if filled == 0 {
+            Poll::Ready(None)
+        } else {
+            this.remaining -= filled as u64;
+            Poll::Ready(Some(Ok(bytes::Bytes::copy_from_slice(rb.filled()))))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1039,6 +1260,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/dl/library", get(handle_library))
         .route("/dl/library/search", get(handle_library_search))
         .route("/dl/play", post(handle_play))
+        .route("/dl/file/{track_id}", get(handle_track_file))
         .route("/dl/recent/play", post(handle_recent_play))
         .route(
             "/dl/playlists",

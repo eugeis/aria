@@ -320,7 +320,8 @@ function renderRail() {
           (t, i) =>
             `<div class="rq-row" data-idx="${start + i}" title="${esc(t.title)}${t.artist ? " – " + esc(t.artist) : ""}">` +
             `<span class="rq-n">${i + 1}</span>` +
-            `<span class="rq-t"><b>${esc(t.title)}</b>${t.artist ? ` <span>· ${esc(t.artist)}</span>` : ""}</span></div>`
+            `<span class="rq-t"><b>${esc(t.title)}</b>${t.artist ? ` <span>· ${esc(t.artist)}</span>` : ""}</span>` +
+            `<span class="rq-actions">${trackFileButtons(t)}</span></div>`
         )
         .join("")
     : `<div class="rail-empty">Ende der Wiedergabeliste</div>`;
@@ -1456,7 +1457,7 @@ async function loadRecent() {
       <span class="t-title">${esc(e.title)}</span>
       <span class="t-meta muted">${esc(e.artist || "")} · ${esc(e.at || "")}</span>
       <span class="t-dur"></span>
-      <span class="t-actions">${e.track_id != null ? `<button class="act" data-recent-play="${e.track_id}" title="Nochmal abspielen">▶</button><button class="act cast-btn" data-act="cast" data-id="${e.track_id}" data-title="${esc(e.title)}" title="Auf Google Home senden">📡</button>` : ""}</span>
+      <span class="t-actions">${e.track_id != null ? `<button class="act" data-recent-play="${e.track_id}" title="Nochmal abspielen">▶</button><button class="act cast-btn" data-act="cast" data-id="${e.track_id}" data-title="${esc(e.title)}" title="Auf Google Home senden">📡</button>${trackFileButtons({ id: e.track_id, title: e.title, artist: e.artist })}` : ""}</span>
     </div>`
     )
     .join("");
@@ -2772,6 +2773,76 @@ function openArtistAlbums(artist) {
     .join("");
 }
 
+// ── track file actions (⬇ download / 📤 share) ───────────────────────────
+// Every library-track row carries a quiet icon pair to save the file to the
+// device or share it as a file. The backend serves GET /dl/file/{track_id}
+// (cookie-authenticated, same-origin), so a plain link/fetch just works — no
+// Bearer header needed. The `download` attribute is a hint only; the server's
+// Content-Disposition forces the save.
+function trackFileButtons(track) {
+  if (track == null || track.id == null) return "";
+  const id = track.id;
+  const title = esc(track.title || "");
+  const artist = esc(track.artist || "");
+  return (
+    `<button class="act file-btn" data-act="track-dl" data-id="${id}" data-title="${title}" data-artist="${artist}" title="Als Datei herunterladen">⬇</button>` +
+    `<button class="act file-btn" data-act="track-share" data-id="${id}" data-title="${title}" data-artist="${artist}" title="Teilen">📤</button>`
+  );
+}
+
+function downloadTrackFile(track) {
+  const a = document.createElement("a");
+  a.href = "/dl/file/" + track.id;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+async function shareTrackFile(track) {
+  let res;
+  try {
+    res = await fetch("/dl/file/" + track.id);
+  } catch {
+    return toast("Datei nicht verfügbar", true);
+  }
+  if (!res.ok) return toast("Datei nicht verfügbar", true);
+  const blob = await res.blob();
+  const ext =
+    blob.type === "audio/mpeg" ? "mp3"
+    : blob.type === "audio/aac" || blob.type === "audio/x-m4a" ? "m4a"
+    : blob.type === "audio/flac" ? "flac"
+    : "mp3";
+  const filename = ([track.artist, track.title].filter(Boolean).join(" - ") || "Titel") + "." + ext;
+  const file = new File([blob], filename, { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: track.title });
+    } catch (e) {
+      if (e && e.name === "AbortError") return; // the user cancelled the share sheet
+      throw e;
+    }
+  } else {
+    downloadTrackFile(track);
+    toast("Teilen nicht verfügbar — Datei wird heruntergeladen.");
+  }
+}
+
+// Capture phase so a row's own play/navigation handler (the rail queue row
+// plays on click) never fires when a file button is pressed.
+document.addEventListener(
+  "click",
+  (e) => {
+    const b = e.target.closest("button[data-act='track-dl'], button[data-act='track-share']");
+    if (!b) return;
+    e.stopPropagation();
+    const track = { id: Number(b.dataset.id), title: b.dataset.title || "", artist: b.dataset.artist || "" };
+    if (b.dataset.act === "track-dl") downloadTrackFile(track);
+    else shareTrackFile(track);
+  },
+  true
+);
+
 // ── browse actions (restored global dispatcher + album/playlist helpers) ──
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-act]");
@@ -2896,6 +2967,7 @@ function trackRowHtml(t, albumCtx) {
       <button class="act" data-act="${inAlbum ? "play-album" : "play"}" data-id="${t.id}"${aAttr} title="Abspielen">▶</button>
       <button class="act cast-btn" data-act="${inAlbum ? "cast-album" : "cast"}" data-id="${t.id}" data-title="${esc(t.title)}"${aAttr} title="Auf Google Home senden">📡</button>
       <button class="act" data-act="pladd" data-id="${t.id}" title="Zur Playlist">＋</button>
+      ${trackFileButtons(t)}
     </span>
   </div>`;
 }
@@ -3256,6 +3328,7 @@ function renderPlItems(canEdit = true) {
       <span class="t-actions">
         ${it.kind === "track" && it.playable !== false && !it.missing ? `<button class="act" data-act="pl-play" data-pos="${i}" title="Abspielen">▶</button>` : ""}
         ${it.kind === "track" && it.track_id != null && it.playable !== false && !it.missing ? `<button class="act cast-btn" data-act="cast" data-id="${it.track_id}" data-title="${esc(it.title)}" title="Auf Google Home senden">📡</button>` : ""}
+        ${it.kind === "track" && it.track_id != null && it.playable !== false && !it.missing ? trackFileButtons({ id: it.track_id, title: it.title, artist: it.artist }) : ""}
         ${canEdit ? `
         <button class="act" data-act="pl-up" data-pos="${i}" title="Nach oben">↑</button>
         <button class="act" data-act="pl-down" data-pos="${i}" title="Nach unten">↓</button>

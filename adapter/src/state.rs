@@ -28,6 +28,10 @@ pub struct AppState {
     /// The per-user recent list (the user realm scope; {data_dir}/recent.json).
     pub recent: Arc<crate::web::RecentStore>,
     pub started: Instant,
+    /// Resolved yt-dlp binary + when it was resolved (24 h TTL). The web
+    /// download path keeps its own up-to-date copy under {data_dir}/tools
+    /// (the host /opt/ytbin mount is read-only) — see web::ytdlp_ensure.
+    pub ytdlp_resolution: tokio::sync::Mutex<Option<(std::path::PathBuf, std::time::SystemTime)>>,
 }
 
 impl AppState {
@@ -48,6 +52,7 @@ impl AppState {
             playlists,
             recent,
             started: Instant::now(),
+            ytdlp_resolution: tokio::sync::Mutex::new(None),
         }
     }
 

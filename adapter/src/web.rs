@@ -478,6 +478,140 @@ fn ytdlp_bin() -> Result<PathBuf, String> {
         })
 }
 
+// The host /opt/ytbin mount is read-only, so the adapter keeps its own
+// yt-dlp under {data_dir}/tools/yt-dlp and refreshes it at most once a day:
+// YouTube breaks old extractors, and the newest release is the fix.
+const YTDLP_LATEST_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
+const YTDLP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
+
+/// True iff `p` exists, its mtime is younger than YTDLP_MAX_AGE, and it
+/// actually runs (`--version` exits 0 within 10 s). Any error → false.
+async fn ytdlp_fresh_on_disk(p: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(p) else {
+        return false;
+    };
+    let Ok(mtime) = meta.modified() else {
+        return false;
+    };
+    let Ok(age) = SystemTime::now().duration_since(mtime) else {
+        return false;
+    };
+    if age >= YTDLP_MAX_AGE {
+        return false;
+    }
+    let Ok(out) = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(p)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output(),
+    )
+    .await
+    else {
+        return false;
+    };
+    let Ok(out) = out else {
+        return false;
+    };
+    out.status.success()
+}
+
+/// Download the newest yt-dlp release to `dest` (atomically: .tmp → rename).
+async fn fetch_latest_ytdlp(dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    let tmp = dest.with_extension("tmp");
+    let curl = tokio::time::timeout(
+        Duration::from_secs(120),
+        tokio::process::Command::new("curl")
+            .arg("-fsSL")
+            .arg("-o")
+            .arg(&tmp)
+            .arg(YTDLP_LATEST_URL)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output(),
+    )
+    .await
+    .map_err(|_| "yt-dlp download timed out (120 s)".to_string())?
+    .map_err(|e| format!("cannot run curl: {e}"))?;
+    if !curl.status.success() {
+        let err = String::from_utf8_lossy(&curl.stderr);
+        let tail: String = err.lines().take(3).collect::<Vec<_>>().join(" | ");
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("curl failed: {tail}"));
+    }
+    // The download must run before it replaces the working binary.
+    let check = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(&tmp)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output(),
+    )
+    .await
+    .map_err(|_| "yt-dlp --version timed out (10 s)".to_string())?
+    .map_err(|e| format!("cannot run downloaded yt-dlp: {e}"))?;
+    if !check.status.success() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("downloaded yt-dlp does not run".to_string());
+    }
+    let _ = std::fs::remove_file(dest);
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot move yt-dlp into place: {e}")
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(())
+}
+
+/// Resolve the yt-dlp binary: cached resolution (24 h TTL) → fresh on-disk
+/// copy → fresh download → the host binary (`ytdlp_bin`) as last resort.
+/// The result is cached in `state.ytdlp_resolution`; an extraction failure
+/// can reset it to force a re-fetch of the newest release.
+async fn ytdlp_ensure(state: &AppState) -> Result<PathBuf, String> {
+    {
+        let cached = state.ytdlp_resolution.lock().await;
+        if let Some((p, at)) = cached.as_ref() {
+            if SystemTime::now()
+                .duration_since(*at)
+                .map(|age| age < YTDLP_MAX_AGE)
+                .unwrap_or(false)
+            {
+                return Ok(p.clone());
+            }
+        }
+    }
+    let cache = state.cfg.data_dir().join("tools").join("yt-dlp");
+    if ytdlp_fresh_on_disk(&cache).await {
+        *state.ytdlp_resolution.lock().await = Some((cache.clone(), SystemTime::now()));
+        return Ok(cache);
+    }
+    match fetch_latest_ytdlp(&cache).await {
+        Ok(()) => {
+            *state.ytdlp_resolution.lock().await = Some((cache.clone(), SystemTime::now()));
+            Ok(cache)
+        }
+        Err(e) => {
+            tracing::warn!(%e, "yt-dlp self-update failed, falling back to host binary");
+            let bin = ytdlp_bin()?;
+            *state.ytdlp_resolution.lock().await = Some((bin.clone(), SystemTime::now()));
+            Ok(bin)
+        }
+    }
+}
+
 #[derive(Serialize, Clone)]
 pub(crate) struct Hit {
     id: String,
@@ -535,8 +669,8 @@ fn entry_to_hit_opt(v: &Value) -> Option<Hit> {
     })
 }
 
-pub(crate) async fn yt_flat_json(cfg: &Config, target: &str) -> Result<Value, String> {
-    let bin = ytdlp_bin()?;
+pub(crate) async fn yt_flat_json(state: &AppState, target: &str) -> Result<Value, String> {
+    let bin = ytdlp_ensure(state).await?;
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.arg("--no-warnings")
         .arg("--js-runtimes")
@@ -546,7 +680,7 @@ pub(crate) async fn yt_flat_json(cfg: &Config, target: &str) -> Result<Value, St
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    if let Some(f) = cookies_file(cfg) {
+    if let Some(f) = cookies_file(&state.cfg) {
         cmd.arg("--cookies").arg(f);
     }
     cmd.arg(target);
@@ -591,7 +725,7 @@ async fn handle_search(
     }
     let n = q.n.clamp(1, 200);
     let target = format!("ytsearch{n}:{query}");
-    match yt_flat_json(&state.cfg, &target).await {
+    match yt_flat_json(&state, &target).await {
         Ok(v) => Json(serde_json::json!({
             "ok": true,
             "title": v.get("title").and_then(|t| t.as_str()).unwrap_or(&query),
@@ -643,12 +777,12 @@ impl YtSort {
 /// videos with at least `min_views` views. Returns (title, channel,
 /// total_before_filter, ordered+filtered hits).
 pub(crate) async fn yt_playlist_sorted(
-    cfg: &Config,
+    state: &AppState,
     url: &str,
     sort: YtSort,
     min_views: Option<u64>,
 ) -> Result<(String, Option<String>, usize, Vec<Hit>), String> {
-    let v = yt_flat_json(cfg, url).await?;
+    let v = yt_flat_json(state, url).await?;
     let title = v
         .get("title")
         .and_then(|t| t.as_str())
@@ -702,7 +836,7 @@ async fn handle_playlist(
             .into_response();
     }
     let sort = YtSort::parse(&q.sort);
-    match yt_playlist_sorted(&state.cfg, url, sort, q.min_views).await {
+    match yt_playlist_sorted(&state, url, sort, q.min_views).await {
         Ok((title, channel, total, hits)) => Json(serde_json::json!({
             "ok": true,
             "title": title,
@@ -1229,11 +1363,28 @@ fn progress_from_line(line: &str) -> Option<(f32, String)> {
     Some((pct.clamp(0.0, 100.0), detail))
 }
 
+/// Markers that mean the yt-dlp release is too old for this URL (YouTube
+/// breaks old extractors) rather than the URL itself being bad — the fix is
+/// a newer yt-dlp, so `run_one` re-fetches and retries once.
+fn has_extract_failure_marker(s: &str) -> bool {
+    const MARKERS: [&str; 8] = [
+        "Unsupported URL",
+        "Unable to extract",
+        "is not a valid URL",
+        "Sign in to confirm",
+        "You can't sign in",
+        "bot detection",
+        "HTTP Error 403",
+        "403 Forbidden",
+    ];
+    MARKERS.iter().any(|m| s.contains(m))
+}
+
 async fn run_one(state: &AppState, item: &DlItem) {
     let q = &state.dl_queue;
     let mark = |status: DlStatus| q.update(&item.id, status);
 
-    let bin = match ytdlp_bin() {
+    let bin = match ytdlp_ensure(state).await {
         Ok(b) => {
             tracing::debug!(bin = %b.display(), "yt-dlp resolved");
             b
@@ -1243,26 +1394,62 @@ async fn run_one(state: &AppState, item: &DlItem) {
             return mark(DlStatus::Failed { error: e });
         }
     };
+    match download_once(state, item, &bin).await {
+        Ok(()) => {}
+        Err(tail) => {
+            if has_extract_failure_marker(&tail) {
+                // Force a re-fetch of the newest release, then retry once.
+                *state.ytdlp_resolution.lock().await = None;
+                match ytdlp_ensure(state).await {
+                    Ok(newbin) => {
+                        tracing::info!(bin = %newbin.display(), "retrying download with refreshed yt-dlp");
+                        if let Err(tail2) = download_once(state, item, &newbin).await {
+                            q.update(&item.id, DlStatus::Failed {
+                                error: format!("{tail} | retry: {tail2}"),
+                            });
+                        }
+                    }
+                    Err(e) => q.update(&item.id, DlStatus::Failed {
+                        error: format!("{tail} | refresh failed: {e}"),
+                    }),
+                }
+            } else {
+                q.update(&item.id, DlStatus::Failed { error: tail });
+            }
+        }
+    }
+}
+
+/// Run one download to completion (yt-dlp → mp3 → tags → finalize).
+/// Identical to the old inline body of `run_one` except that a failed
+/// yt-dlp exit returns `Err(stderr tail)` instead of marking Failed, so
+/// `run_one` can decide whether to retry with a refreshed yt-dlp.
+async fn download_once(state: &AppState, item: &DlItem, bin: &Path) -> Result<(), String> {
+    let q = &state.dl_queue;
+    let mark = |status: DlStatus| q.update(&item.id, status);
+
     let col_path = match state.cfg.collection_path(&item.collection) {
         Some(p) => p,
         None => {
-            return mark(DlStatus::Failed {
+            mark(DlStatus::Failed {
                 error: format!("collection '{}' not in the adapter config", item.collection),
             });
+            return Ok(());
         }
     };
     let artist_dir = slug_dir(&item.artist);
     let album_dir = slug_dir(&item.album);
     let out_dir = col_path.join(&artist_dir).join(&album_dir);
     if std::fs::create_dir_all(&out_dir).is_err() {
-        return mark(DlStatus::Failed {
+        mark(DlStatus::Failed {
             error: format!("cannot create {}", out_dir.to_string_lossy()),
         });
+        return Ok(());
     }
     let track_prefix = item.track.map(|t| format!("{t:02} - ")).unwrap_or_default();
     let out_tpl = out_dir.join(format!("__dl_{track_prefix}%(title)s.%(ext)s"));
 
-    let mut cmd = tokio::process::Command::new(&bin);
+    let mut cmd = tokio::process::Command::new(bin);
     cmd.arg("--no-warnings")
         .arg("--js-runtimes")
         .arg("node")
@@ -1295,15 +1482,19 @@ async fn run_one(state: &AppState, item: &DlItem) {
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            return mark(DlStatus::Failed {
+            mark(DlStatus::Failed {
                 error: format!("spawn: {e}"),
             });
+            return Ok(());
         }
     };
     use tokio::io::{AsyncBufReadExt as _, BufReader};
     let stderr = child.stderr.take().expect("piped");
     let mut reader = BufReader::new(stderr);
     let mut last_err: Vec<String> = Vec::new();
+    // Bounded raw-stderr tail: the failure detail `run_one` scans for
+    // extraction markers (the last 8 KiB covers the final ERROR block).
+    let mut err_tail: Vec<u8> = Vec::new();
     let mut line_buf = String::new();
     loop {
         line_buf.clear();
@@ -1316,6 +1507,10 @@ async fn run_one(state: &AppState, item: &DlItem) {
             break;
         }
         let l = line_buf.trim_end();
+        err_tail.extend_from_slice(line_buf.as_bytes());
+        if err_tail.len() > 8192 {
+            err_tail.drain(0..err_tail.len() - 8192);
+        }
         if let Some((pct, detail)) = progress_from_line(l) {
             mark(DlStatus::Downloading {
                 progress: pct,
@@ -1337,7 +1532,8 @@ async fn run_one(state: &AppState, item: &DlItem) {
             let _ = child.wait().await;
             cleanup_partials(&out_dir);
             q.clear_cancel(item.id.as_str());
-            return mark(DlStatus::Cancelled);
+            mark(DlStatus::Cancelled);
+            return Ok(());
         }
     }
     let status = child.wait().await;
@@ -1361,22 +1557,28 @@ async fn run_one(state: &AppState, item: &DlItem) {
                 },
             );
             mark(DlStatus::Done { path });
+            Ok(())
         }
         Ok(s) => {
             q.clear_cancel(item.id.as_str());
             cleanup_partials(&out_dir);
-            let tail = if last_err.is_empty() {
-                format!("exit {s}")
+            let tail = String::from_utf8_lossy(&err_tail).into_owned();
+            Err(if tail.trim().is_empty() {
+                if last_err.is_empty() {
+                    format!("exit {s}")
+                } else {
+                    last_err.join(" | ")
+                }
             } else {
-                last_err.join(" | ")
-            };
-            mark(DlStatus::Failed { error: tail });
+                tail
+            })
         }
         Err(e) => {
             q.clear_cancel(item.id.as_str());
             mark(DlStatus::Failed {
                 error: format!("wait: {e}"),
             });
+            Ok(())
         }
     }
 }

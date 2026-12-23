@@ -92,7 +92,7 @@ impl AdapterMcp {
             return Json(json!({ "error": "empty query" }));
         }
         let n = a.n.unwrap_or(10).clamp(1, 50);
-        match crate::web::yt_flat_json(&self.state.cfg, &format!("ytsearch{n}:{q}")).await {
+        match crate::web::yt_flat_json(&self.state, &format!("ytsearch{n}:{q}")).await {
             Ok(v) => Json(json!({
                 "title": v.get("title").and_then(|t| t.as_str()).unwrap_or(&q),
                 "hits": crate::web::hits_from_entries(&v),
@@ -110,7 +110,7 @@ impl AdapterMcp {
             return Json(json!({ "error": "url must start with http(s)" }));
         }
         let sort = crate::web::YtSort::parse(a.sort.as_deref().unwrap_or("default"));
-        match crate::web::yt_playlist_sorted(&self.state.cfg, url, sort, a.min_views).await {
+        match crate::web::yt_playlist_sorted(&self.state, url, sort, a.min_views).await {
             Ok((title, channel, total, hits)) => Json(json!({
                 "title": title,
                 "channel": channel,

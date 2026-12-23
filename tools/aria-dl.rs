@@ -2,8 +2,9 @@
 //! `rustc -O tools/aria-dl.rs`).
 //!
 //! Self-updating backend: yt-dlp is a single static binary that we fetch
-//! from its GitHub releases when missing or broken (YouTube breaks old
-//! yt-dlp versions regularly — a one-shot re-fetch is the fix, no apt).
+//! from its GitHub releases when missing, broken, or stale (>24h) —
+//! YouTube breaks old yt-dlp versions regularly, so a day-old binary gets
+//! re-fetched (the release URL always resolves to the newest, no apt).
 //! ffmpeg is required for audio extraction/tagging.
 //!
 //! What it does:
@@ -89,16 +90,40 @@ fn ytdlp_version() -> Option<String> {
         .map(|v| v.trim().to_string())
 }
 
-/// Self-update: missing or non-runnable yt-dlp → fetch the latest single
-/// binary from the GitHub release (no apt, no pip). Returns the binary path.
+/// Fresh enough to trust without a network round-trip: the file's mtime is
+/// within the last 24h. YouTube breaks old extractors regularly, so a
+/// binary older than a day is re-fetched (YTDLP_URL always resolves to the
+/// newest release). Unreadable mtime counts as stale, never as an error.
+fn ytdlp_is_fresh(path: &str) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    let Ok(mtime) = meta.modified() else {
+        return false;
+    };
+    let Ok(age) = std::time::SystemTime::now().duration_since(mtime) else {
+        return false;
+    };
+    age < std::time::Duration::from_secs(24 * 3600)
+}
+
+/// Self-update: missing, non-runnable, or stale (>24h) yt-dlp → fetch the
+/// latest single binary from the GitHub release (no apt, no pip).
+/// Returns the binary path.
 fn ensure_ytdlp() -> String {
-    if let Some(p) = find_ytdlp() {
-        return p;
-    }
+    let stale = match find_ytdlp() {
+        Some(p) if ytdlp_is_fresh(&p) => return p,
+        Some(_) => true,
+        None => false,
+    };
     let dest = ytdlp_path();
-    println!(
-        "aria-dl: yt-dlp missing/broken — fetching latest release binary to {dest} …"
-    );
+    if stale {
+        println!("aria-dl: yt-dlp stale (>24h) — fetching latest release binary to {dest} …");
+    } else {
+        println!(
+            "aria-dl: yt-dlp missing/broken — fetching latest release binary to {dest} …"
+        );
+    }
     let tmp = format!("{dest}.new");
     let status = match Command::new("curl")
         .arg("-fsSL")
