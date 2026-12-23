@@ -251,14 +251,23 @@ pub fn authorized(cfg: &Config, headers: &HeaderMap) -> Option<WebUser> {
     presented_token(headers).and_then(|t| verify_web_token(&t, legacy))
 }
 
-async fn handle_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+async fn handle_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     match authorized(&state.cfg, &headers) {
         Some(u) => {
             let mut user = u.json();
             user["can_cast"] = serde_json::json!(crate::cast::user_can_cast(&u.sub, &u.role));
-            Json(serde_json::json!({ "ok": true, "user": user }))
+            Json(serde_json::json!({ "ok": true, "user": user })).into_response()
         }
-        None => Json(serde_json::json!({ "ok": false, "auth_required": true })),
+        // 401, not 200: the SW data-lane caches only 2xx JSON and replays it
+        // stale-while-revalidate (sw.js Lane B). A logged-out /dl/me returned
+        // as 200 got cached and was served AFTER a login, so the app showed
+        // the sign-in card even though the cookie was already valid. A 401 is
+        // never cached, so a fresh (authed) /dl/me always hits the network.
+        None => (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "ok": false, "auth_required": true })),
+        )
+            .into_response(),
     }
 }
 
