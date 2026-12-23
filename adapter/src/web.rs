@@ -587,25 +587,29 @@ async fn fetch_latest_ytdlp(dest: &Path) -> Result<(), String> {
 
 /// Resolve the yt-dlp binary: cached resolution (24 h TTL) → fresh on-disk
 /// copy → fresh download → the host binary (`ytdlp_bin`) as last resort.
-/// The result is cached in `state.ytdlp_resolution`; an extraction failure
-/// can reset it to force a re-fetch of the newest release.
-async fn ytdlp_ensure(state: &AppState) -> Result<PathBuf, String> {
-    {
-        let cached = state.ytdlp_resolution.lock().await;
-        if let Some((p, at)) = cached.as_ref() {
-            if SystemTime::now()
-                .duration_since(*at)
-                .map(|age| age < YTDLP_MAX_AGE)
-                .unwrap_or(false)
-            {
-                return Ok(p.clone());
+/// The result is cached in `state.ytdlp_resolution`. With `force = true` the
+/// freshness checks are skipped and the newest release is re-fetched — used
+/// after an extraction failure to pick up an upstream fix (a sub-24 h on-disk
+/// copy may itself be the broken version).
+async fn ytdlp_ensure(state: &AppState, force: bool) -> Result<PathBuf, String> {
+    let cache = state.cfg.data_dir().join("tools").join("yt-dlp");
+    if !force {
+        {
+            let cached = state.ytdlp_resolution.lock().await;
+            if let Some((p, at)) = cached.as_ref() {
+                if SystemTime::now()
+                    .duration_since(*at)
+                    .map(|age| age < YTDLP_MAX_AGE)
+                    .unwrap_or(false)
+                {
+                    return Ok(p.clone());
+                }
             }
         }
-    }
-    let cache = state.cfg.data_dir().join("tools").join("yt-dlp");
-    if ytdlp_fresh_on_disk(&cache).await {
-        *state.ytdlp_resolution.lock().await = Some((cache.clone(), SystemTime::now()));
-        return Ok(cache);
+        if ytdlp_fresh_on_disk(&cache).await {
+            *state.ytdlp_resolution.lock().await = Some((cache.clone(), SystemTime::now()));
+            return Ok(cache);
+        }
     }
     match fetch_latest_ytdlp(&cache).await {
         Ok(()) => {
@@ -679,7 +683,7 @@ fn entry_to_hit_opt(v: &Value) -> Option<Hit> {
 }
 
 pub(crate) async fn yt_flat_json(state: &AppState, target: &str) -> Result<Value, String> {
-    let bin = ytdlp_ensure(state).await?;
+    let bin = ytdlp_ensure(state, false).await?;
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.arg("--no-warnings")
         .arg("--js-runtimes")
@@ -1393,7 +1397,7 @@ async fn run_one(state: &AppState, item: &DlItem) {
     let q = &state.dl_queue;
     let mark = |status: DlStatus| q.update(&item.id, status);
 
-    let bin = match ytdlp_ensure(state).await {
+    let bin = match ytdlp_ensure(state, false).await {
         Ok(b) => {
             tracing::debug!(bin = %b.display(), "yt-dlp resolved");
             b
@@ -1409,7 +1413,7 @@ async fn run_one(state: &AppState, item: &DlItem) {
             if has_extract_failure_marker(&tail) {
                 // Force a re-fetch of the newest release, then retry once.
                 *state.ytdlp_resolution.lock().await = None;
-                match ytdlp_ensure(state).await {
+                match ytdlp_ensure(state, true).await {
                     Ok(newbin) => {
                         tracing::info!(bin = %newbin.display(), "retrying download with refreshed yt-dlp");
                         if let Err(tail2) = download_once(state, item, &newbin).await {
