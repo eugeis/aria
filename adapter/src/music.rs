@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -491,8 +491,7 @@ async fn handle_track_file(
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, len.to_string());
     if status == StatusCode::PARTIAL_CONTENT {
-        builder =
-            builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+        builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
     }
     builder
         .body(body)
@@ -540,11 +539,7 @@ fn ascii_fallback(s: &str) -> String {
             }
         })
         .collect();
-    if f.is_empty() {
-        "track".to_string()
-    } else {
-        f
-    }
+    if f.is_empty() { "track".to_string() } else { f }
 }
 
 /// A single `Range: bytes=start-end` request (empty end = to EOF, several

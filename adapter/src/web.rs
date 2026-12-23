@@ -1413,14 +1413,20 @@ async fn run_one(state: &AppState, item: &DlItem) {
                     Ok(newbin) => {
                         tracing::info!(bin = %newbin.display(), "retrying download with refreshed yt-dlp");
                         if let Err(tail2) = download_once(state, item, &newbin).await {
-                            q.update(&item.id, DlStatus::Failed {
-                                error: format!("{tail} | retry: {tail2}"),
-                            });
+                            q.update(
+                                &item.id,
+                                DlStatus::Failed {
+                                    error: format!("{tail} | retry: {tail2}"),
+                                },
+                            );
                         }
                     }
-                    Err(e) => q.update(&item.id, DlStatus::Failed {
-                        error: format!("{tail} | refresh failed: {e}"),
-                    }),
+                    Err(e) => q.update(
+                        &item.id,
+                        DlStatus::Failed {
+                            error: format!("{tail} | refresh failed: {e}"),
+                        },
+                    ),
                 }
             } else {
                 q.update(&item.id, DlStatus::Failed { error: tail });
