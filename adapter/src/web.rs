@@ -1758,3 +1758,33 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/dl/queue/{id}", delete(handle_queue_remove))
         .route("/dl/recent", get(handle_recent))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_failure_markers() {
+        assert!(has_extract_failure_marker(
+            "ERROR: Unsupported URL: http://x"
+        ));
+        assert!(has_extract_failure_marker("Unable to extract API context"));
+        assert!(has_extract_failure_marker("http://x is not a valid URL"));
+        assert!(has_extract_failure_marker("Sign in to confirm your age"));
+        assert!(has_extract_failure_marker(
+            "You can't sign in on this device"
+        ));
+        assert!(has_extract_failure_marker("possible bot detection"));
+        assert!(has_extract_failure_marker("HTTP Error 403: Forbidden"));
+        assert!(has_extract_failure_marker("403 Forbidden"));
+        // Real yt-dlp errors that are NOT "the release is too old" — these must
+        // not trigger a re-fetch + retry.
+        assert!(!has_extract_failure_marker(
+            "Destination path already exists"
+        ));
+        assert!(!has_extract_failure_marker(
+            "ERROR: unable to download data"
+        ));
+        assert!(!has_extract_failure_marker(""));
+    }
+}

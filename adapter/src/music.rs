@@ -1336,4 +1336,38 @@ mod tests {
         assert!(!store.find_editable("private-by-anna", "carl", false));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn parse_range_variants() {
+        let mut h = HeaderMap::new();
+        assert_eq!(parse_range(&h), None);
+        h.insert(header::RANGE, "bytes=0-499".parse().unwrap());
+        assert_eq!(parse_range(&h), Some((0, 499)));
+        h.insert(header::RANGE, "bytes=500-".parse().unwrap());
+        assert_eq!(parse_range(&h), Some((500, u64::MAX)));
+        h.insert(header::RANGE, "bytes=100-200,300-400".parse().unwrap());
+        assert_eq!(parse_range(&h), Some((100, 200)));
+        h.insert(header::RANGE, "bytes=abc".parse().unwrap());
+        assert_eq!(parse_range(&h), None);
+        h.insert(header::RANGE, "bytes=-500".parse().unwrap());
+        assert_eq!(parse_range(&h), None);
+    }
+
+    #[test]
+    fn rfc5987_encoding() {
+        assert_eq!(rfc5987_encode("abc-XYZ_123.~"), "abc-XYZ_123.~");
+        assert_eq!(rfc5987_encode("a b"), "a%20b");
+        assert_eq!(rfc5987_encode("\u{00e4}"), "%C3%A4");
+        assert_eq!(rfc5987_encode("\""), "%22");
+        assert_eq!(rfc5987_encode(""), "");
+    }
+
+    #[test]
+    fn ascii_fallback_sanitization() {
+        assert_eq!(ascii_fallback("Song Title"), "Song Title");
+        assert_eq!(ascii_fallback("\u{00e4}\u{00f6}\u{00fc}"), "???");
+        assert_eq!(ascii_fallback("a\"b\\c"), "a?b?c");
+        assert_eq!(ascii_fallback("\u{65e5}\u{672c}\u{8a9e}"), "???");
+        assert_eq!(ascii_fallback(""), "track");
+    }
 }
