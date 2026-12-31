@@ -2790,23 +2790,17 @@ function trackFileButtons(track) {
   );
 }
 
-function downloadTrackFile(track) {
-  const a = document.createElement("a");
-  a.href = "/dl/file/" + track.id;
-  a.download = "";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
-
-async function shareTrackFile(track) {
+// Fetch the track file as a Blob, returning null on any failure (network
+// error or a non-2xx answer). Both the download and the share go through this
+// so an unavailable file surfaces a toast instead of a silent dead click.
+async function fetchTrackFile(track) {
   let res;
   try {
     res = await fetch("/dl/file/" + track.id);
   } catch {
-    return toast("Datei nicht verfügbar", true);
+    return null;
   }
-  if (!res.ok) return toast("Datei nicht verfügbar", true);
+  if (!res.ok) return null;
   const blob = await res.blob();
   const ext =
     blob.type === "audio/mpeg" ? "mp3"
@@ -2814,7 +2808,33 @@ async function shareTrackFile(track) {
     : blob.type === "audio/flac" ? "flac"
     : "mp3";
   const filename = ([track.artist, track.title].filter(Boolean).join(" - ") || "Titel") + "." + ext;
-  const file = new File([blob], filename, { type: blob.type });
+  return { blob, filename };
+}
+
+// Save a Blob to the device via an object URL. A blob: navigation is NOT
+// intercepted by the service worker (unlike a bare <a href="/dl/file/..">),
+// which is where the download click was dying silently.
+function saveBlobToDevice(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function downloadTrackFile(track) {
+  const f = await fetchTrackFile(track);
+  if (!f) return toast("Datei nicht verfügbar", true);
+  saveBlobToDevice(f.blob, f.filename);
+}
+
+async function shareTrackFile(track) {
+  const f = await fetchTrackFile(track);
+  if (!f) return toast("Datei nicht verfügbar", true);
+  const file = new File([f.blob], f.filename, { type: f.blob.type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: track.title });
@@ -2823,7 +2843,7 @@ async function shareTrackFile(track) {
       throw e;
     }
   } else {
-    downloadTrackFile(track);
+    saveBlobToDevice(f.blob, f.filename);
     toast("Teilen nicht verfügbar — Datei wird heruntergeladen.");
   }
 }
