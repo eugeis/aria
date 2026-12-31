@@ -1223,7 +1223,7 @@ async function doReorgPlan() {
         <span class="t-no"></span>
         <span class="t-title" title="${esc(m.from)} → ${esc(m.to)}">${esc(m.title)}</span>
         <span class="t-meta muted">${esc(m.from)} → <b>${esc(m.to)}</b> · ${esc(m.reason)}</span>
-        <span class="t-dur"></span><span class="t-actions"></span>
+        <span class="t-dur"></span><span class="t-actions">${trackFileButtons({ id: m.track_id, title: m.title, artist: m.artist })}</span>
       </div>`
         )
         .join("")
@@ -1280,7 +1280,7 @@ function renderDupes(groups) {
           <span class="t-title">${esc(t.title)}</span>
           <span class="t-meta muted">${esc(t.artist)} · ${esc(t.path)}${i === 0 ? " · <b>behalten</b>" : ""}</span>
           <span class="t-dur"></span>
-          <span class="t-actions"><button class="act danger" data-dupe-del="${gi}" data-remove="${t.track_id}" title="Diese entfernen (mit den übrigen)">✕</button></span>
+          <span class="t-actions">${trackFileButtons({ id: t.track_id, title: t.title, artist: t.artist })}<button class="act danger" data-dupe-del="${gi}" data-remove="${t.track_id}" title="Diese entfernen (mit den übrigen)">✕</button></span>
         </div>`
         )
         .join("")}
@@ -1422,7 +1422,7 @@ function renderSuggestions() {
       <span class="t-no"><input type="checkbox" data-sugg-acc="${sg.index}" data-sugg-id="${esc(t.track_id ?? "")}" title="Übernehmen"></span>
       <span class="t-title">${esc(t.title || sg.title || "?")}</span>
       <span class="t-meta muted">Künstler: ${show("artist")} · Album: ${show("album")} · Sprache: ${show("language")} · Genre: ${show("genre")}${sg.reason ? ` · <i>${esc(sg.reason)}</i>` : ""}</span>
-      <span class="t-dur"></span><span class="t-actions"></span>
+      <span class="t-dur"></span><span class="t-actions">${trackFileButtons({ id: t.track_id, title: t.title || sg.title, artist: t.artist })}</span>
     </div>`;
     }).join("");
   $("reorg-apply-suggest").classList.toggle("hidden", isReadOnly());
