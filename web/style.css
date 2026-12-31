@@ -443,6 +443,9 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
    when active — 🔁 = repeat-context, 🔂 = repeat-track */
 .pp-transport { color: var(--muted); font-size: 13px; }
 .pp-transport.on { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel2)); }
+/* now-playing file actions (download/share/playlist): the muted transport look,
+   present only while a library track is playing (updatePlayerBar toggles .hidden) */
+.file-act { font-size: 13px; }
 .vol-group { display: flex; align-items: center; gap: 4px; }
 .vol-btn {
   background: var(--panel2);
@@ -818,6 +821,8 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
   .rq-t span { color: var(--muted); }
   .rq-actions { margin-left: auto; display: flex; gap: 4px; flex: none; }
   .rq-actions .file-btn { min-height: 0; padding: 2px 6px; border-radius: 6px; font-size: 12px; }
+  .rail-now-actions { margin-left: auto; display: flex; gap: 4px; flex: none; }
+  .rail-now-actions .file-btn { min-height: 0; padding: 2px 6px; border-radius: 6px; font-size: 12px; }
   .rail-empty { color: var(--muted); font-size: 12.5px; padding: 4px 8px; }
 }
 

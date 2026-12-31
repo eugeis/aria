@@ -302,6 +302,11 @@ function renderRail() {
   if (!cur) return;
   $("rail-title").textContent = cur.title;
   $("rail-artist").textContent = [cur.artist, cur.album].filter(Boolean).join(" – ");
+  // File actions on the now-playing track (library tracks only, like the bar).
+  const railFile = cur.id != null;
+  const rdl = $("rail-dl"), rshare = $("rail-share");
+  if (rdl) rdl.classList.toggle("hidden", !railFile);
+  if (rshare) rshare.classList.toggle("hidden", !railFile);
   const art = $("rail-art");
   if (cur.has_art) {
     const img = new Image();
@@ -661,6 +666,23 @@ function updateCastBtn() {
 updateCastBtn();
 updatePlayerBar();
 
+// Now-playing file actions — the general rule that every surface showing a
+// library track offers download/share (and add-to-playlist). The player bar and
+// the desktop rail "Jetzt gerade" were the two surfaces missing them; both reuse
+// the exact same handlers as the track rows (no duplicated download/share logic).
+(function wireNowPlayingFileActions() {
+  const now = () => currentPlayerTrack();
+  const bind = (id, fn) => {
+    const el = $(id);
+    if (el) el.addEventListener("click", () => { const t = now(); if (t) fn(t); });
+  };
+  bind("pp-dl", downloadTrackFile);
+  bind("pp-share", shareTrackFile);
+  bind("pp-pladd", (t) => addTrackToPlaylist(t.id));
+  bind("rail-dl", downloadTrackFile);
+  bind("rail-share", shareTrackFile);
+})();
+
 // Keep --player-h (and --bottom-stack-h, now just the player since the old
 // separate cast bar was folded into it) in sync so in-flow views (the ASK
 // page) reserve space and don't run under the fixed bottom bar.
@@ -701,6 +723,20 @@ function updatePlayerBar() {
   const playing = casting ? castState.playing : (hasLocal && !player.audio.paused);
   $("pp-play").textContent = playing ? "❚❚" : "▶";
   $("vol-val").textContent = String(Math.round(currentVolume() * 100));
+  // File actions (download / share / add-to-playlist) apply only to a library
+  // track — a radio channel (pushed with id:null), an offline-cache entry and a
+  // free-sound stream have no file to hand to the device.
+  const fileTrack = casting ? null : currentPlayerTrack();
+  for (const id of ["pp-pladd", "pp-dl", "pp-share"]) $(id).classList.toggle("hidden", !fileTrack);
+}
+
+// The track the player is showing as a file-action payload ({id,title,artist}),
+// or null when it has no library file to download/share. Radio is the tell: it
+// is pushed with id:null; offline entries and sound streams carry no track id.
+function currentPlayerTrack() {
+  const cur = player.context?.[player.idx];
+  if (cur && cur.id != null) return { id: cur.id, title: cur.title || "", artist: cur.artist || "" };
+  return null;
 }
 
 // Cast a track (by id) to a speaker: ALWAYS opens the device picker so the

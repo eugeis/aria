@@ -339,6 +339,10 @@
           <div id="rail-title" class="rail-title">–</div>
           <div id="rail-artist" class="rail-artist muted"></div>
         </div>
+        <span class="rail-now-actions">
+          <button id="rail-dl" class="act file-btn hidden" title="Als Datei herunterladen">⬇</button>
+          <button id="rail-share" class="act file-btn hidden" title="Teilen">📤</button>
+        </span>
       </div>
     </div>
     <div class="rail-block">
@@ -408,6 +412,10 @@
     <button id="pp-next" title="Nächstes" class="pp-t">⏭</button>
     <button id="pp-repeat" title="Wiederholen: aus" class="pp-transport">🔁</button>
     <button id="pp-cast" title="Auf Google Home senden" class="pp-transport">📡</button>
+    <!-- now-playing file actions (library tracks only; updatePlayerBar hides them otherwise) -->
+    <button id="pp-pladd" title="Zur Playlist hinzufügen" class="pp-transport file-act hidden">＋</button>
+    <button id="pp-dl" title="Als Datei herunterladen" class="pp-transport file-act hidden">⬇</button>
+    <button id="pp-share" title="Teilen" class="pp-transport file-act hidden">📤</button>
     <span class="vol-group">
       <button id="vol-down" class="vol-btn" title="Leiser">−</button>
       <span id="vol-val" class="vol-val">100</span>
