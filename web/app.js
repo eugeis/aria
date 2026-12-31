@@ -2689,6 +2689,7 @@ function openAlbum(artist, album) {
       <div class="row al-actions">
         <button class="big" data-act="playall-album" data-artist="${esc(artist)}" data-album="${esc(album)}">▶ Album abspielen</button>
         <button class="ghost" data-act="pladd-album" data-artist="${esc(artist)}" data-album="${esc(album)}">＋ Zur Playlist</button>
+        <button class="ghost" data-act="dl-album" data-artist="${esc(artist)}" data-album="${esc(album)}">⬇ Album herunterladen</button>
       </div>
     </div>`;
   $("album-tracks").innerHTML = al.tracks.map((t, i) => trackRowHtml(t, { artist, album, idx: i })).join("");
@@ -2884,6 +2885,28 @@ async function shareTrackFile(track) {
   }
 }
 
+// Bulk download (whole album / artist): fetch each track's file one at a time
+// (a single blob in memory at once) and save it, so a long album doesn't hold
+// hundreds of MB in RAM. The browser raises a one-time "download multiple
+// files?" prompt on the second file — allow it and the rest proceed.
+async function downloadTracks(tracks, label) {
+  const todo = (tracks || []).filter((t) => t && t.id != null);
+  if (!todo.length) return toast("Keine Titel zum Herunterladen", true);
+  toast(`Lade „${label}“ herunter (${todo.length} Titel) …`);
+  let ok = 0, fail = 0;
+  for (const t of todo) {
+    const f = await fetchTrackFile(t);
+    if (f) { saveBlobToDevice(f.blob, f.filename); ok++; } else { fail++; }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  toast(
+    fail
+      ? `„${label}“: ${ok}/${todo.length} heruntergeladen (${fail} fehlgeschlagen)`
+      : `„${label}“ (${ok} Titel) heruntergeladen`,
+    fail > 0
+  );
+}
+
 // Capture phase so a row's own play/navigation handler (the rail queue row
 // plays on click) never fires when a file button is pressed.
 document.addEventListener(
@@ -2913,6 +2936,7 @@ document.addEventListener("click", async (e) => {
   else if (act === "playall-ids") playIds(b.dataset.ids.split(",").filter(Boolean));
   else if (act === "playall-album") playAlbum(b.dataset.artist, b.dataset.album);
   else if (act === "pladd-album") addAlbumToPlaylist(b.dataset.artist, b.dataset.album);
+  else if (act === "dl-album") downloadTracks(albumTracks(b.dataset.artist, b.dataset.album), b.dataset.album);
   else if (act === "t-off")
     saveOffline({ path: b.dataset.path, title: b.dataset.title, artist: b.dataset.artist });
   else if (act === "off-album") {
