@@ -103,6 +103,25 @@ jobs:
           test -f "$RUNNER_TEMP/aria-rendered/deploy/li7/Dockerfile"
           test -f "$RUNNER_TEMP/aria-rendered/deploy/li7/helm/Chart.yaml"
 
+      - name: Stamp the service worker + version for this deploy
+        run: |
+          set -euo pipefail
+          # The mosaic template hardcodes `const VERSION = 'mosaic-shell-v3'`
+          # in web/sw.js. A browser only reinstalls a service worker when the
+          # sw.js BYTES change; with a static VERSION every deploy served a
+          # byte-identical sw.js, so a client that already precached the app
+          # shell (sw.js lane A, cache-first) never picked up a new app.js —
+          # the "deployed but I still see the old UI" failure. Stamping
+          # VERSION with the deploy tag (and version.json with the build info)
+          # makes each deploy's sw.js unique, so the worker reinstalls,
+          # precaches the new shell, and activate() drops the old cache.
+          # Must run AFTER render and BEFORE the brain image build: the brain
+          # embeds web/sw.js + web/version.json into its binary via
+          # include_str! at compile time.
+          TAG="${{ steps.imagetag.outputs.tag }}"
+          deploy/stamp-sw.sh "$RUNNER_TEMP/aria-rendered" "$TAG"
+          deploy/stamp-version.sh "$RUNNER_TEMP/aria-rendered" "$TAG" "${{ env.MOSAIC_REV }}"
+
       - name: Build and import the brain image into k3s
         env:
           IMAGE: "mosaic/aria:${{ steps.imagetag.outputs.tag }}"
